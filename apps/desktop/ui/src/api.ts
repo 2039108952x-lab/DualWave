@@ -112,6 +112,7 @@ let mockState: AppSnapshot = {
     color_scheme: "system",
     ui_style: "acoustic_studio",
     default_lite_view: false,
+    dismissed_multipoint_notice: false,
     extensions: {},
   },
 };

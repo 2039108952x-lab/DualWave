@@ -16,6 +16,7 @@ export interface AppPreferences {
   color_scheme: ColorSchemePref;
   ui_style: UiStylePref;
   default_lite_view: boolean;
+  dismissed_multipoint_notice: boolean;
   extensions: Record<string, unknown>;
 }
 

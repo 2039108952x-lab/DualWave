@@ -49,6 +49,8 @@ pub struct AppPreferences {
     pub ui_style: UiStylePref,
     /// Open in compact Lite bar by default instead of Pro studio panel.
     pub default_lite_view: bool,
+    /// Whether the user has dismissed the one-time headphone multipoint (dual-link) reminder.
+    pub dismissed_multipoint_notice: bool,
     /// Reserved key-value bag for future settings without breaking preference schema.
     pub extensions: BTreeMap<String, serde_json::Value>,
 }
@@ -63,6 +65,7 @@ impl Default for AppPreferences {
             color_scheme: ColorSchemePref::System,
             ui_style: UiStylePref::AcousticStudio,
             default_lite_view: false,
+            dismissed_multipoint_notice: false,
             extensions: BTreeMap::new(),
         }
     }

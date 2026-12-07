@@ -358,7 +358,7 @@ export function SettingsDialog({
                   <div className="card-title">版本信息</div>
                   <div className="row-between">
                     <strong>DualWave · 虚拟双模耳机中枢</strong>
-                    <span className="tabular muted">v1.0.0 · 终版 (AGPL-3.0)</span>
+                    <span className="tabular muted">v1.0.1 · 终版 (AGPL-3.0)</span>
                   </div>
                   <span className="muted">
                     内置 1:1 FxSound DSP 引擎 · X25519 + ChaCha20-Poly1305 局域网/USB 加密无损音频通道

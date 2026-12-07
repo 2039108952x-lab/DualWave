@@ -18,6 +18,8 @@ data class MobilePreferences(
     val keepAliveLocksEnabled: Boolean = true,
     val autoSwitchHubOnHeadphone: Boolean = true,
     val enableSystemEq: Boolean = true,
+    /** One-time reminder asking multipoint headphone users to disable built-in dual-link. */
+    val dismissedMultipointNotice: Boolean = false,
     /** Reserved JSON map for future extensible settings. */
     val extensionsJson: String = "{}",
 )

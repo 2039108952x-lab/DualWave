@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -73,14 +74,19 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import io.dualwave.app.data.DualWaveRepository
 import io.dualwave.app.data.MobilePreferences
 import io.dualwave.app.model.ArbiterConfigDto
@@ -480,6 +486,14 @@ fun DualWaveScreen(
         NumericInputDialog(
             request = req,
             onDismiss = { numericEdit = null },
+        )
+    }
+
+    if (!prefs.dismissedMultipointNotice && !showBackConfirm) {
+        MultipointNoticeDialog(
+            onAcknowledge = {
+                repo.updatePreferences(prefs.copy(dismissedMultipointNotice = true))
+            },
         )
     }
 }
@@ -1567,7 +1581,7 @@ private fun SettingsTab(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text("DualWave · 虚拟双模耳机中枢", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
-                        Text("v1.0.0 · 终版", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = palette.accentLink)
+                        Text("v1.0.1 · 终版", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = palette.accentLink)
                     }
                     Text(
                         "声学双波环品牌视觉 · 1:1 FxSound DSP 引擎 · X25519 + ChaCha20-Poly1305 加密无损局域网 / USB 隧道 · 离线 CameraX 扫码秒连（AGPL-3.0）",
@@ -1967,6 +1981,207 @@ private fun BackExitConfirmDialog(
             Button(onClick = { onConfirm(action, rememberChoice) }) { Text("确定") }
         },
     )
+}
+
+@Composable
+private fun MultipointNoticeDialog(
+    onAcknowledge: () -> Unit,
+) {
+    val palette = LocalDualWavePalette.current
+
+    Dialog(
+        onDismissRequest = {},
+        properties = DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+            usePlatformDefaultWidth = false,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .widthIn(max = 440.dp)
+                .clip(RoundedCornerShape(palette.cardCorner + 4.dp))
+                .background(palette.bg1)
+                .border(1.dp, palette.borderStrong, RoundedCornerShape(palette.cardCorner + 4.dp))
+                .padding(horizontal = 18.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(13.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.accentDsp.copy(alpha = 0.15f))
+                            .border(1.dp, palette.accentDsp.copy(alpha = 0.42f), RoundedCornerShape(10.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Canvas(modifier = Modifier.size(20.dp)) {
+                            val stroke = Stroke(width = size.minDimension * 0.11f, cap = StrokeCap.Round)
+                            drawArc(
+                                color = palette.accentDsp,
+                                startAngle = 180f,
+                                sweepAngle = 180f,
+                                useCenter = false,
+                                topLeft = Offset(size.width * 0.14f, size.height * 0.12f),
+                                size = Size(size.width * 0.72f, size.height * 0.72f),
+                                style = stroke,
+                            )
+                            drawRoundRect(
+                                color = palette.accentDsp,
+                                topLeft = Offset(size.width * 0.08f, size.height * 0.50f),
+                                size = Size(size.width * 0.20f, size.height * 0.36f),
+                                cornerRadius = CornerRadius(size.width * 0.10f),
+                                style = stroke,
+                            )
+                            drawRoundRect(
+                                color = palette.accentDsp,
+                                topLeft = Offset(size.width * 0.72f, size.height * 0.50f),
+                                size = Size(size.width * 0.20f, size.height * 0.36f),
+                                cornerRadius = CornerRadius(size.width * 0.10f),
+                                style = stroke,
+                            )
+                            drawCircle(
+                                color = palette.accentDsp,
+                                radius = size.minDimension * 0.08f,
+                                center = Offset(size.width * 0.50f, size.height * 0.68f),
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "请关闭耳机「双连接」",
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary,
+                        )
+                        Text(
+                            text = "有双连功能的耳机请只连一台设备",
+                            fontSize = 11.5.sp,
+                            color = palette.textSecondary,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(palette.accentLink.copy(alpha = 0.14f))
+                        .border(1.dp, palette.accentLink.copy(alpha = 0.38f), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = "仅一次",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.accentLink,
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(palette.bg2)
+                    .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 1.dp)
+                            .size(20.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(palette.accentDsp.copy(alpha = 0.16f))
+                            .border(1.dp, palette.accentDsp.copy(alpha = 0.45f), RoundedCornerShape(6.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("✕", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = palette.accentDsp)
+                    }
+                    Text(
+                        text = buildAnnotatedString {
+                            append("若耳机支持")
+                            withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = palette.textPrimary)) {
+                                append("蓝牙一拖二 / 2.4G+蓝牙双连")
+                            }
+                            append("，请先在耳机 App 或蓝牙设置中")
+                            withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = palette.textPrimary)) {
+                                append("关闭双连接")
+                            }
+                            append("，避免同时连电脑和手机互相抢占通道。")
+                        },
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
+                        color = palette.textSecondary,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                HorizontalDivider(color = palette.border, thickness = 1.dp)
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 1.dp)
+                            .size(20.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(palette.accentLive.copy(alpha = 0.16f))
+                            .border(1.dp, palette.accentLive.copy(alpha = 0.45f), RoundedCornerShape(6.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("✓", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = palette.accentLive)
+                    }
+                    Text(
+                        text = buildAnnotatedString {
+                            withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = palette.textPrimary)) {
+                                append("耳机只连电脑或只连手机其中一个")
+                            }
+                            append("，双设备无损混音与无缝切换全部交给 ")
+                            withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = palette.textPrimary)) {
+                                append("DualWave")
+                            }
+                            append(" 统一接管。")
+                        },
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
+                        color = palette.textSecondary,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            Button(
+                onClick = onAcknowledge,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = palette.accentDsp,
+                    contentColor = Color.White,
+                ),
+                contentPadding = PaddingValues(vertical = 11.dp),
+            ) {
+                Text("我知道了，不再提示", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
 }
 
 @Composable

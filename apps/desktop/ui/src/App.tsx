@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { CloseConfirmDialog } from "./components/CloseConfirmDialog";
+import { MultipointNoticeDialog } from "./components/MultipointNoticeDialog";
 import { PairingDialog } from "./components/PairingDialog";
 import { FreqInput, NumericBadge, PrecisionSlider } from "./components/PrecisionControls";
 import { SettingsDialog } from "./components/SettingsDialog";
@@ -1162,6 +1163,16 @@ export function App() {
         defaultAction={snap.preferences.close_action}
         onCancel={() => setCloseConfirmOpen(false)}
         onConfirm={handleConfirmClose}
+      />
+
+      <MultipointNoticeDialog
+        open={!snap.preferences.dismissed_multipoint_notice && !closeConfirmOpen}
+        onAcknowledge={async () => {
+          await handleUpdatePreferences({
+            ...snap.preferences,
+            dismissed_multipoint_notice: true,
+          });
+        }}
       />
     </div>
   );
