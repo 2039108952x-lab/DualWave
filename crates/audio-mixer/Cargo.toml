@@ -1,0 +1,11 @@
+[package]
+name = "audio-mixer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+protocol = { path = "../protocol" }
+dsp-engine = { path = "../dsp-engine" }
+serde.workspace = true
+thiserror.workspace = true

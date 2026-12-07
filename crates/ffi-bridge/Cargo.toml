@@ -1,0 +1,18 @@
+[package]
+name = "ffi-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "dualwave_ffi"
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+audio-mixer = { path = "../audio-mixer" }
+dsp-engine = { path = "../dsp-engine" }
+parking_lot.workspace = true
+protocol = { path = "../protocol" }
+serde.workspace = true
+serde_json.workspace = true
+transport = { path = "../transport" }

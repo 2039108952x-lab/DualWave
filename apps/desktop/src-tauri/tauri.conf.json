@@ -1,0 +1,34 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "DualWave",
+  "version": "1.0.0",
+  "identifier": "io.dualwave.desktop",
+  "build": {
+    "beforeDevCommand": "npm.cmd --prefix ../ui run dev",
+    "beforeBuildCommand": "npm.cmd --prefix ../ui run build",
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../ui/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "DualWave · 虚拟双模耳机中枢",
+        "width": 1060,
+        "height": 680,
+        "minWidth": 560,
+        "minHeight": 210,
+        "resizable": true,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/32x32.png", "icons/icon.png", "icons/icon.ico"]
+  }
+}
