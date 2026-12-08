@@ -26,8 +26,9 @@ use transport::{
 };
 use crate::prefs::{set_windows_autostart, AppPreferences, CloseAction};
 use win_audio::{
-    enumerate_render_devices, install_dualwave_virtual_speaker, send_media_play_pause_key,
-    AudioDeviceInfo, WinAudioEngine, WinAudioStatus, WinEngineTrack,
+    enumerate_render_devices, invoke_self_elevated_driver_action, is_fxsound_process_running,
+    pick_best_virtual_device, send_media_play_pause_key, AudioDeviceInfo, WinAudioEngine,
+    WinAudioStatus, WinEngineTrack,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -741,21 +742,85 @@ impl AppState {
         self.snapshot()
     }
 
-    pub fn install_virtual_speaker(&self) -> Result<(String, AppSnapshot), String> {
-        let msg = install_dualwave_virtual_speaker().map_err(|e| e.to_string())?;
-        // Automatically enable virtual speaker lock and clear explicit override so the new
-        // dedicated DualWave / VB-Cable virtual speaker wins priority immediately!
+    pub fn should_auto_install_virtual_speaker(&self) -> bool {
+        let cfg = self.cfg.read();
+        if !cfg.prefer_virtual || cfg.preferences.auto_virtual_driver_declined {
+            return false;
+        }
+        drop(cfg);
+        if is_fxsound_process_running() {
+            return false;
+        }
+        match enumerate_render_devices() {
+            Ok(devs) => pick_best_virtual_device(&devs).is_none(),
+            Err(_) => false,
+        }
+    }
+
+    pub fn install_virtual_speaker(&self, from_auto_launch: bool) -> Result<(String, AppSnapshot), String> {
+        match invoke_self_elevated_driver_action("--install-virtual-driver") {
+            Ok(msg) => {
+                {
+                    let mut c = self.cfg.write();
+                    c.prefer_virtual = true;
+                    c.preferred_virtual_device_id = None;
+                    if c.preferences.auto_virtual_driver_declined {
+                        c.preferences.auto_virtual_driver_declined = false;
+                        let _ = c.preferences.save(&self.data_dir);
+                    }
+                }
+                {
+                    let eng = self.engine.lock();
+                    eng.set_prefer_virtual(true);
+                    eng.set_preferred_virtual_device(None);
+                    eng.trigger_rescan();
+                }
+                self.persist_session_state();
+                std::thread::sleep(std::time::Duration::from_millis(320));
+                Ok((msg, self.snapshot()))
+            }
+            Err(e) => {
+                let err_str = e.to_string();
+                if err_str.contains("USER_CANCELLED_UAC") {
+                    if from_auto_launch {
+                        let mut c = self.cfg.write();
+                        c.preferences.auto_virtual_driver_declined = true;
+                        let _ = c.preferences.save(&self.data_dir);
+                    }
+                    return Err("已取消管理员授权；随时可点击界面「自动新增虚拟扬声器」再次启用。".into());
+                }
+                Err(err_str)
+            }
+        }
+    }
+
+    pub fn uninstall_virtual_speaker(&self) -> Result<(String, AppSnapshot), String> {
+        // Release lock & restore physical output BEFORE removing virtual speaker devnode
         {
             let mut c = self.cfg.write();
-            c.prefer_virtual = true;
+            c.prefer_virtual = false;
             c.preferred_virtual_device_id = None;
+            c.preferences.auto_virtual_driver_declined = true;
+            let _ = c.preferences.save(&self.data_dir);
         }
         {
             let eng = self.engine.lock();
-            eng.set_prefer_virtual(true);
+            eng.set_prefer_virtual(false);
             eng.set_preferred_virtual_device(None);
             eng.trigger_rescan();
         }
+        std::thread::sleep(std::time::Duration::from_millis(220));
+
+        let msg = invoke_self_elevated_driver_action("--uninstall-virtual-driver")
+            .map_err(|e| {
+                let s = e.to_string();
+                if s.contains("USER_CANCELLED_UAC") {
+                    "已取消管理员授权，未卸载虚拟扬声器。".into()
+                } else {
+                    s
+                }
+            })?;
+        self.engine.lock().trigger_rescan();
         self.persist_session_state();
         std::thread::sleep(std::time::Duration::from_millis(260));
         Ok((msg, self.snapshot()))

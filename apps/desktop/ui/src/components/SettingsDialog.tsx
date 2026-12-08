@@ -18,6 +18,7 @@ interface SettingsDialogProps {
   onTogglePreferVirtual: (prefer: boolean) => Promise<void>;
   onSelectVirtualDevice: (deviceId: string | null) => Promise<void>;
   onInstallVirtualSpeaker: () => Promise<void>;
+  onUninstallVirtualSpeaker: () => Promise<void>;
   onRescanAudioDevices: () => Promise<void>;
   onToggleTrueBypass: (bypass: boolean) => Promise<void>;
 }
@@ -31,6 +32,7 @@ export function SettingsDialog({
   onTogglePreferVirtual,
   onSelectVirtualDevice,
   onInstallVirtualSpeaker,
+  onUninstallVirtualSpeaker,
   onRescanAudioDevices,
   onToggleTrueBypass,
 }: SettingsDialogProps) {
@@ -351,7 +353,7 @@ export function SettingsDialog({
                     <div className="setting-label">
                       <strong>优先锁定的虚拟扬声器</strong>
                       <span className="muted">
-                        默认按 DualWave 虚拟扬声器 → VB-Cable → FxSound → Steam Streaming Speakers 优先级自动选择
+                        默认自动锁定内置 DualWave 虚拟扬声器（完全独立，不依赖也不占用 Steam / Sunshine）
                       </span>
                     </div>
                     <select
@@ -373,9 +375,9 @@ export function SettingsDialog({
                   </div>
                   <div className="setting-row">
                     <div className="setting-label">
-                      <strong>一键新增独立 DualWave 虚拟扬声器（WHQL 正式签名）</strong>
+                      <strong>内置 DualWave 虚拟扬声器驱动（WHQL 正式签名 · 免联网免重启）</strong>
                       <span className="muted">
-                        自动安装官方 1.26MB VB-Audio WHQL 驱动并命名为「DualWave 虚拟扬声器」，兼容 Win11 安全启动且与 Steam/Sunshine 互不干扰
+                        首次打开已自动为您新增并锁定；如需重装或彻底移除可在此一键操作，100% 兼容 Win11 安全启动
                       </span>
                     </div>
                     <div className="row" style={{ gap: 6, flexShrink: 0 }}>
@@ -385,7 +387,15 @@ export function SettingsDialog({
                         disabled={installingVirtual}
                         onClick={onRescanAudioDevices}
                       >
-                        刷新设备
+                        刷新
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={installingVirtual}
+                        onClick={onUninstallVirtualSpeaker}
+                      >
+                        卸载
                       </button>
                       <button
                         type="button"
@@ -393,7 +403,7 @@ export function SettingsDialog({
                         disabled={installingVirtual}
                         onClick={onInstallVirtualSpeaker}
                       >
-                        {installingVirtual ? "正在安装…" : "+ 新增虚拟扬声器"}
+                        {installingVirtual ? "处理中…" : "安装 / 修复"}
                       </button>
                     </div>
                   </div>
@@ -421,7 +431,7 @@ export function SettingsDialog({
                   <div className="card-title">版本信息</div>
                   <div className="row-between">
                     <strong>DualWave · 虚拟双模耳机中枢</strong>
-                    <span className="tabular muted">v1.1.0 · 终版 (AGPL-3.0)</span>
+                    <span className="tabular muted">v1.2.0 · 终版 (AGPL-3.0)</span>
                   </div>
                   <span className="muted">
                     内置 1:1 FxSound DSP 引擎 · X25519 + ChaCha20-Poly1305 局域网/USB 加密无损音频通道

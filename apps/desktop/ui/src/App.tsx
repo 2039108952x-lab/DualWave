@@ -129,19 +129,30 @@ export function App() {
 
   // Listen for native window close request when "remember_close_choice" is false
   useEffect(() => {
-    let unlisten: (() => void) | null = null;
+    let unlistenClose: (() => void) | null = null;
+    let unlistenDriver: (() => void) | null = null;
     api
       .onCloseRequested(() => {
         setCloseConfirmOpen(true);
       })
       .then((fn) => {
-        unlisten = fn;
+        unlistenClose = fn;
+      })
+      .catch(() => {});
+    api
+      .onDriverNotice((msg) => {
+        if (msg) showToast(msg);
+        refreshSnapshot();
+      })
+      .then((fn) => {
+        unlistenDriver = fn;
       })
       .catch(() => {});
     return () => {
-      if (unlisten) unlisten();
+      if (unlistenClose) unlistenClose();
+      if (unlistenDriver) unlistenDriver();
     };
-  }, []);
+  }, [refreshSnapshot, showToast]);
 
   // 25fps lightweight telemetry loop: updates spectrum canvas & RMS meter bars directly via refs
   // (0 React re-renders during steady playback/dragging; only triggers state update on discrete changes!)
@@ -387,9 +398,23 @@ export function App() {
   const handleInstallVirtualSpeaker = async () => {
     if (installingVirtual) return;
     setInstallingVirtual(true);
-    showToast("正在拉取并安装官方 WHQL 虚拟扬声器，请在系统 UAC 弹窗点「是」…");
+    showToast("正在自动新增内置 WHQL「DualWave 虚拟扬声器」，请在系统弹窗点「是」…");
     try {
       const res = await api.installVirtualSpeaker();
+      setSnap(res.snapshot);
+      showToast(res.message);
+    } catch (err) {
+      showToast(String(err));
+    } finally {
+      setInstallingVirtual(false);
+    }
+  };
+
+  const handleUninstallVirtualSpeaker = async () => {
+    if (installingVirtual) return;
+    setInstallingVirtual(true);
+    try {
+      const res = await api.uninstallVirtualSpeaker();
       setSnap(res.snapshot);
       showToast(res.message);
     } catch (err) {
@@ -429,13 +454,12 @@ export function App() {
   const virtualLocked = telemetry?.virtual_locked ?? snap.audio_status.virtual_locked;
   const lockedVirtualName =
     telemetry?.virtual_device_name ?? snap.audio_status.virtual_device?.friendly_name ?? null;
-  const lockedVirtualKind = snap.audio_status.virtual_device?.virtual_kind ?? null;
-  const hasDedicatedVirtual = snap.devices.some(
-    (d) => d.virtual_kind === "dual_wave_virtual" || d.virtual_kind === "vb_cable"
-  );
+  const hasBuiltInVirtual = snap.devices.some((d) => d.virtual_kind !== null);
   const shortVirtualName = lockedVirtualName
-    ? lockedVirtualName.replace(/^扬声器\s*\((.+)\)$/, "$1")
-    : "虚拟扬声器";
+    ? lockedVirtualName
+        .replace(/^DualWave 虚拟扬声器.*$/, "DualWave 虚拟扬声器")
+        .replace(/^FxSound Speakers.*$/i, "DualWave 虚拟扬声器")
+    : "DualWave 虚拟扬声器";
 
   const realDevices = snap.devices.filter((d) => d.virtual_kind === null);
   const policyValue =
@@ -900,27 +924,23 @@ export function App() {
                   </>
                 )
               ) : snap.prefer_virtual ? (
-                <>⚠ 未检测到虚拟扬声器，传手机时电脑扬声器也会同时出声</>
+                <>⚠ 尚未新增内置虚拟扬声器，传手机时电脑扬声器也会同时出声</>
               ) : (
                 <>⚠ 已关闭虚拟扬声器锁定，传手机时电脑扬声器会同时发声</>
               )}
             </span>
-            {!hasDedicatedVirtual ? (
+            {!hasBuiltInVirtual ? (
               <button
                 type="button"
-                className={`btn ${virtualLocked ? "cyan-outline" : "primary"}`}
+                className="btn primary"
                 style={{ padding: "4px 9px", fontSize: 11.5 }}
                 disabled={installingVirtual}
                 onClick={handleInstallVirtualSpeaker}
               >
-                {installingVirtual
-                  ? "安装中…"
-                  : virtualLocked && lockedVirtualKind === "steam_streaming"
-                    ? "+ 新增专属扬声器"
-                    : "一键新增虚拟扬声器"}
+                {installingVirtual ? "新增中…" : "自动新增虚拟扬声器"}
               </button>
             ) : (
-              <span className="vs-whql-tag">WHQL 专属</span>
+              <span className="vs-whql-tag">内置 WHQL</span>
             )}
           </div>
         </div>
@@ -1244,6 +1264,7 @@ export function App() {
           setSnap(await api.setPreferredVirtualDevice(deviceId))
         }
         onInstallVirtualSpeaker={handleInstallVirtualSpeaker}
+        onUninstallVirtualSpeaker={handleUninstallVirtualSpeaker}
         onRescanAudioDevices={async () => {
           setSnap(await api.rescanAudioDevices());
           showToast("已重新扫描 Windows 音频输出设备");

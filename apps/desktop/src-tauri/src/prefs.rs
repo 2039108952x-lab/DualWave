@@ -51,6 +51,8 @@ pub struct AppPreferences {
     pub default_lite_view: bool,
     /// Whether the user has dismissed the one-time headphone multipoint (dual-link) reminder.
     pub dismissed_multipoint_notice: bool,
+    /// Set true if the user explicitly declined the automatic first-launch UAC prompt for the built-in virtual speaker.
+    pub auto_virtual_driver_declined: bool,
     /// Reserved key-value bag for future settings without breaking preference schema.
     pub extensions: BTreeMap<String, serde_json::Value>,
 }
@@ -66,6 +68,7 @@ impl Default for AppPreferences {
             ui_style: UiStylePref::AcousticStudio,
             default_lite_view: false,
             dismissed_multipoint_notice: false,
+            auto_virtual_driver_declined: false,
             extensions: BTreeMap::new(),
         }
     }

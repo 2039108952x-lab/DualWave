@@ -116,6 +116,7 @@ let mockState: AppSnapshot = {
     ui_style: "acoustic_studio",
     default_lite_view: false,
     dismissed_multipoint_notice: false,
+    auto_virtual_driver_declined: false,
     extensions: {},
   },
 };
@@ -319,11 +320,21 @@ export const api = {
   async installVirtualSpeaker(): Promise<{ message: string; snapshot: AppSnapshot }> {
     if (!isTauri()) {
       return {
-        message: "预览模式：已在真实 Windows 环境支持一键安装官方 WHQL 虚拟扬声器",
+        message: "预览模式：真实环境已内置 WHQL 签名虚拟扬声器并自动新增锁定",
         snapshot: structuredClone(mockState),
       };
     }
     return invoke<{ message: string; snapshot: AppSnapshot }>("install_virtual_speaker");
+  },
+
+  async uninstallVirtualSpeaker(): Promise<{ message: string; snapshot: AppSnapshot }> {
+    if (!isTauri()) {
+      return {
+        message: "预览模式：已卸载虚拟扬声器",
+        snapshot: structuredClone(mockState),
+      };
+    }
+    return invoke<{ message: string; snapshot: AppSnapshot }>("uninstall_virtual_speaker");
   },
 
   async setLatencyTier(tier: LatencyTier): Promise<AppSnapshot> {
@@ -390,5 +401,10 @@ export const api = {
   async onCloseRequested(handler: () => void): Promise<() => void> {
     if (!isTauri()) return () => {};
     return listen("dualwave://close-requested", () => handler());
+  },
+
+  async onDriverNotice(handler: (message: string) => void): Promise<() => void> {
+    if (!isTauri()) return () => {};
+    return listen<string>("dualwave://driver-notice", (ev) => handler(String(ev.payload ?? "")));
   },
 };

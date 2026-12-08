@@ -159,9 +159,22 @@ async fn install_virtual_speaker(
     st: State<'_, Arc<AppState>>,
 ) -> Result<VirtualSpeakerInstallResult, String> {
     let state = Arc::clone(st.inner());
-    let (message, snapshot) = tauri::async_runtime::spawn_blocking(move || state.install_virtual_speaker())
-        .await
-        .map_err(|e| format!("安装线程异常：{e}"))??;
+    let (message, snapshot) =
+        tauri::async_runtime::spawn_blocking(move || state.install_virtual_speaker(false))
+            .await
+            .map_err(|e| format!("安装线程异常：{e}"))??;
+    Ok(VirtualSpeakerInstallResult { message, snapshot })
+}
+
+#[tauri::command]
+async fn uninstall_virtual_speaker(
+    st: State<'_, Arc<AppState>>,
+) -> Result<VirtualSpeakerInstallResult, String> {
+    let state = Arc::clone(st.inner());
+    let (message, snapshot) =
+        tauri::async_runtime::spawn_blocking(move || state.uninstall_virtual_speaker())
+            .await
+            .map_err(|e| format!("卸载线程异常：{e}"))??;
     Ok(VirtualSpeakerInstallResult { message, snapshot })
 }
 
@@ -237,8 +250,43 @@ fn confirm_close_action(
     Ok(())
 }
 
+fn write_driver_status_file(args: &[String], content: &str) {
+    if let Some(arg) = args.iter().find(|a| a.starts_with("--driver-status-file=")) {
+        let raw_path = arg
+            .trim_start_matches("--driver-status-file=")
+            .trim_matches('"');
+        let _ = std::fs::write(raw_path, content);
+    }
+}
+
 fn main() {
     let startup_args: Vec<String> = std::env::args().skip(1).collect();
+
+    // Self-elevated driver provisioning helpers (invoked via UAC runas; exit immediately after ~1-2s)
+    if startup_args.iter().any(|a| a == "--install-virtual-driver") {
+        match win_audio::install_embedded_virtual_speaker_elevated() {
+            Ok(msg) => {
+                write_driver_status_file(&startup_args, &format!("OK:{msg}"));
+                std::process::exit(0);
+            }
+            Err(e) => {
+                write_driver_status_file(&startup_args, &format!("ERR:{e}"));
+                std::process::exit(1);
+            }
+        }
+    }
+    if startup_args.iter().any(|a| a == "--uninstall-virtual-driver") {
+        match win_audio::uninstall_embedded_virtual_speaker_elevated() {
+            Ok(msg) => {
+                write_driver_status_file(&startup_args, &format!("OK:{msg}"));
+                std::process::exit(0);
+            }
+            Err(e) => {
+                write_driver_status_file(&startup_args, &format!("ERR:{e}"));
+                std::process::exit(1);
+            }
+        }
+    }
 
     // Headless `--status` JSON snapshot mode (mirrors FxSound CLI contract)
     if startup_args.iter().any(|a| a == "--status") {
@@ -356,6 +404,28 @@ fn main() {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = w.hide();
                 }
+            } else {
+                // Zero-config first-launch auto-provisioning: if no independent virtual speaker
+                // exists yet, automatically install our embedded WHQL-signed virtual speaker and lock it!
+                let st_auto = Arc::clone(&state_for_setup);
+                let app_handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(650));
+                    if st_auto.should_auto_install_virtual_speaker() {
+                        let _ = app_handle.emit(
+                            "dualwave://driver-notice",
+                            "首次启动正在自动新增内置 WHQL「DualWave 虚拟扬声器」，请在系统弹窗点击「是」…",
+                        );
+                        match st_auto.install_virtual_speaker(true) {
+                            Ok((msg, _)) => {
+                                let _ = app_handle.emit("dualwave://driver-notice", msg);
+                            }
+                            Err(err) => {
+                                let _ = app_handle.emit("dualwave://driver-notice", err);
+                            }
+                        }
+                    }
+                });
             }
 
             Ok(())
@@ -402,6 +472,7 @@ fn main() {
             set_preferred_virtual_device,
             rescan_audio_devices,
             install_virtual_speaker,
+            uninstall_virtual_speaker,
             set_latency_tier,
             pair_with_peer,
             connect_usb_tunnel,

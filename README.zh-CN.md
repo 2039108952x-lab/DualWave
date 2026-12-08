@@ -9,8 +9,8 @@
   </p>
 
   <p>
-    <a href="https://github.com/2039108952x-lab/DualWave/releases/tag/v1.1.0">
-      <img src="https://img.shields.io/badge/Release-v1.1.0%20终版-e63462?style=for-the-badge" alt="Release v1.1.0" />
+    <a href="https://github.com/2039108952x-lab/DualWave/releases/tag/v1.2.0">
+      <img src="https://img.shields.io/badge/Release-v1.2.0%20终版-e63462?style=for-the-badge" alt="Release v1.2.0" />
     </a>
     <a href="https://github.com/2039108952x-lab/DualWave/releases">
       <img src="https://img.shields.io/github/downloads/2039108952x-lab/DualWave/total?style=for-the-badge&color=00b8e6" alt="Downloads" />
@@ -26,15 +26,15 @@
 
 ---
 
-## ⚡ 立即下载（开箱即用 · v1.1.0 终版）
+## ⚡ 立即下载（开箱即用 · v1.2.0 终版）
 
-前往 [**GitHub Releases · v1.1.0**](https://github.com/2039108952x-lab/DualWave/releases/tag/v1.1.0) 直接下载已编译好的完整安装包，**无需配置任何开发环境**：
+前往 [**GitHub Releases · v1.2.0**](https://github.com/2039108952x-lab/DualWave/releases/tag/v1.2.0) 直接下载已编译好的完整安装包，**零第三方软件依赖、无需任何手动设置**：
 
 | 平台 | 直接下载文件 | 使用方式 | 系统要求 |
 | :--- | :--- | :--- | :--- |
-| **Windows 桌面端** | [**DualWave-v1.1.0-Windows-x64.zip**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.1.0/DualWave-v1.1.0-Windows-x64.zip) | 解压后直接双击运行 `dualwave-desktop.exe`（支持打开自动锁定虚拟扬声器 + 一键新增 WHQL 专属虚拟扬声器） | Windows 10 / 11 (64-bit) |
-| **Android 手机 / 平板端** | [**DualWave-v1.1.0-Android.apk**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.1.0/DualWave-v1.1.0-Android.apk) | 传到手机或平板直接安装（内置 `arm64-v8a` + `armeabi-v7a` 双架构与 16KB 页对齐） | Android 10+ (API 29+) |
-| **校验文件** | [**SHA256SUMS.txt**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.1.0/SHA256SUMS.txt) | 核对压缩包与 APK 完整性 | 全平台 |
+| **Windows 桌面端** | [**DualWave-v1.2.0-Windows-x64.zip**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.2.0/DualWave-v1.2.0-Windows-x64.zip) | 解压双击 `dualwave-desktop.exe`：**首次打开自动离线新增内置 WHQL「DualWave 虚拟扬声器」并自动锁定**（不依赖 Steam / VB-Cable，免重启） | Windows 10 / 11 (64-bit) |
+| **Android 手机 / 平板端** | [**DualWave-v1.2.0-Android.apk**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.2.0/DualWave-v1.2.0-Android.apk) | 传到手机或平板直接安装（内置 `arm64-v8a` + `armeabi-v7a` 双架构与 16KB 页对齐） | Android 10+ (API 29+) |
+| **校验文件** | [**SHA256SUMS.txt**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.2.0/SHA256SUMS.txt) | 核对压缩包与 APK 完整性 | 全平台 |
 
 > **⚠️ 重要提醒**：如果你的耳机自带硬件双连接（蓝牙一拖二 / 2.4G+蓝牙同时连电脑和手机），请先**关闭耳机自带双连接并只连接一台设备**（连电脑或连手机均可），双设备切换与同时发声全部交由 DualWave 统一接管（首次打开软件也会有一次性提醒弹窗）。
 >
@@ -61,7 +61,7 @@
 
 ## 🚀 3 步快速上手
 
-1. **启动电脑端**：解压 `DualWave-v1.1.0-Windows-x64.zip`，双击运行 `dualwave-desktop.exe`，软件自动锁定虚拟扬声器（无独立虚拟扬声器时可点主界面或设置页「一键新增虚拟扬声器」安装官方 WHQL 签名驱动），再点击右上角 **「配对 / USB」** 展示二维码。
+1. **启动电脑端（零配置自动就绪）**：解压 `DualWave-v1.2.0-Windows-x64.zip` 并双击运行 `dualwave-desktop.exe`；首次打开自动弹出一次管理员授权，点「是」后 **1 秒内自动新增内置微软 WHQL 正式签名「DualWave 虚拟扬声器」并自动锁定**（免装 Steam / VB-Cable，免重启，退出自动恢复原扬声器），再点右上角 **「配对 / USB」** 展示二维码。
 2. **手机一扫秒连**：安装并打开手机/平板端 `DualWave`，点击顶部 **扫码图标** 对准电脑二维码（纯离线 CameraX + ZXing 识别，支持从相册选码、暗光补光灯，零 Google 服务依赖），自动完成 `X25519 + Ed25519` 加密握手并同步无损音频通道。
 3. **开启音频与双模切换**：
    - **耳机插在电脑上（默认 · PC 做中枢）**：在手机端点击「开启音频发送」授权采集后，手机里的游戏、音乐、语音即可无损低延迟传至电脑耳机与电脑声音智能混音或自动抢占。

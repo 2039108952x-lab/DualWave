@@ -6,17 +6,22 @@ pub mod engine;
 pub mod media_control;
 pub mod resampler;
 pub mod session_control;
+pub mod virtual_driver;
 
 pub use device_manager::{
-    classify_virtual_device, enumerate_render_devices, install_dualwave_virtual_speaker,
-    is_fxsound_process_running, pick_best_virtual_device, pick_best_virtual_device_with_pref,
-    pick_default_real_device, set_default_playback_device, AudioDeviceInfo, DefaultDeviceGuard,
-    DeviceError, VirtualDeviceKind,
+    classify_virtual_device, enumerate_render_devices, is_fxsound_process_running,
+    pick_best_virtual_device, pick_best_virtual_device_with_pref, pick_default_real_device,
+    set_default_playback_device, AudioDeviceInfo, DefaultDeviceGuard, DeviceError,
+    VirtualDeviceKind,
 };
 pub use engine::{WinAudioEngine, WinAudioStatus, WinEngineTrack, INTERNAL_SAMPLE_RATE};
 pub use media_control::send_media_play_pause_key;
 pub use resampler::{remap_channels, StereoResampler};
 pub use session_control::SessionVolumeController;
+pub use virtual_driver::{
+    install_embedded_virtual_speaker_elevated, invoke_self_elevated_driver_action,
+    uninstall_embedded_virtual_speaker_elevated, DUALWAVE_SPEAKER_LABEL,
+};
 
 #[cfg(test)]
 mod tests {
@@ -33,22 +38,29 @@ mod tests {
             Some(VirtualDeviceKind::VbCable)
         );
         assert_eq!(
-            classify_virtual_device("DualWave 虚拟扬声器 (VB-Audio Virtual Cable)"),
+            classify_virtual_device("DualWave 虚拟扬声器 (FxSound Audio Enhancer)"),
             Some(VirtualDeviceKind::DualWaveVirtual)
         );
+        // Steam Streaming Speakers is deliberately NOT claimed so DualWave never depends on or interferes with Steam!
         assert_eq!(
             classify_virtual_device("扬声器 (Steam Streaming Speakers)"),
-            Some(VirtualDeviceKind::SteamStreaming)
+            None
         );
         assert_eq!(classify_virtual_device("Realtek(R) Audio"), None);
 
-        // Priority ordering: DualWaveVirtual > VbCable > SteamStreaming
+        // Priority ordering: DualWaveVirtual > FxSoundVirtual > VbCable (never picks Steam)
         let devs = vec![
             AudioDeviceInfo {
                 id: "steam".into(),
                 friendly_name: "扬声器 (Steam Streaming Speakers)".into(),
                 is_default: false,
-                virtual_kind: Some(VirtualDeviceKind::SteamStreaming),
+                virtual_kind: None,
+            },
+            AudioDeviceInfo {
+                id: "dw".into(),
+                friendly_name: "DualWave 虚拟扬声器 (FxSound Audio Enhancer)".into(),
+                is_default: false,
+                virtual_kind: Some(VirtualDeviceKind::DualWaveVirtual),
             },
             AudioDeviceInfo {
                 id: "real".into(),
@@ -59,7 +71,7 @@ mod tests {
         ];
         assert_eq!(
             pick_best_virtual_device(&devs).map(|d| d.id),
-            Some("steam".to_string())
+            Some("dw".to_string())
         );
         assert_eq!(
             pick_default_real_device(&devs).map(|d| d.id),

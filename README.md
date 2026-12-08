@@ -10,7 +10,7 @@
 
   <p>
     <a href="https://github.com/2039108952x-lab/DualWave/releases/latest">
-      <img src="https://img.shields.io/badge/Release-v1.1.0-e63462?style=for-the-badge" alt="Release v1.1.0" />
+      <img src="https://img.shields.io/badge/Release-v1.2.0-e63462?style=for-the-badge" alt="Release v1.2.0" />
     </a>
     <a href="https://github.com/2039108952x-lab/DualWave/releases">
       <img src="https://img.shields.io/github/downloads/2039108952x-lab/DualWave/total?style=for-the-badge&color=00b8e6" alt="Downloads" />
@@ -40,19 +40,19 @@ Tired of taking off your PC gaming headset every time your phone rings or a voic
 | **Smart Auto-Ducking** | ✅ Smoothly ducks PC game audio | ❌ Usually absent | ❌ |
 | **Built-in 1:1 FxSound DSP & EQ** | ✅ 5–31 band parametric EQ + 5 FX | ❌ Separate app needed | ❌ |
 | **Lossless 48kHz 24-bit PCM** | ✅ 4–5ms frames + E2E encrypted | Bluetooth SBC/AAC lossy | Paid Pro / lossy |
-| **Auto-Locked Virtual Speaker** | ✅ Mutes PC speakers cleanly (`v1.1.0`) | N/A | Manual setup |
+| **Auto-Locked Virtual Speaker** | ✅ Built-in WHQL driver, zero setup (`v1.2.0`) | N/A | Manual setup |
 
 ---
 
-## ⚡ Quick Download (Pre-Built · v1.1.0)
+## ⚡ Quick Download (Pre-Built · v1.2.0)
 
-Grab the ready-to-run binaries from [**GitHub Releases · v1.1.0**](https://github.com/2039108952x-lab/DualWave/releases/tag/v1.1.0) — **no build tools or account required**:
+Grab the ready-to-run binaries from [**GitHub Releases · v1.2.0**](https://github.com/2039108952x-lab/DualWave/releases/tag/v1.2.0) — **zero third-party driver downloads, zero Steam dependency, no build tools required**:
 
 | Platform | Direct Download | How to Run | Requirement |
 | :--- | :--- | :--- | :--- |
-| **Windows Desktop** | [**DualWave-v1.1.0-Windows-x64.zip**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.1.0/DualWave-v1.1.0-Windows-x64.zip) | Unzip and run `dualwave-desktop.exe` (includes 1-click WHQL virtual speaker setup) | Windows 10 / 11 (64-bit) |
-| **Android Phone & Tablet** | [**DualWave-v1.1.0-Android.apk**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.1.0/DualWave-v1.1.0-Android.apk) | Install directly (`arm64-v8a` + `armeabi-v7a`, 16KB page aligned) | Android 10+ (API 29+) |
-| **Checksums** | [**SHA256SUMS.txt**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.1.0/SHA256SUMS.txt) | Verify ZIP & APK integrity | All |
+| **Windows Desktop** | [**DualWave-v1.2.0-Windows-x64.zip**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.2.0/DualWave-v1.2.0-Windows-x64.zip) | Unzip and run `dualwave-desktop.exe` — **embeds a Microsoft WHQL-signed virtual speaker that auto-installs & auto-locks on first launch** (no Steam, no VB-Cable, no reboot) | Windows 10 / 11 (64-bit) |
+| **Android Phone & Tablet** | [**DualWave-v1.2.0-Android.apk**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.2.0/DualWave-v1.2.0-Android.apk) | Install directly (`arm64-v8a` + `armeabi-v7a`, 16KB page aligned) | Android 10+ (API 29+) |
+| **Checksums** | [**SHA256SUMS.txt**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.2.0/SHA256SUMS.txt) | Verify ZIP & APK integrity | All |
 
 > **⚠️ Important Tip for Multipoint Headsets**: If your headset already has hardware dual-connection (Bluetooth multipoint or 2.4G + BT), **disable hardware multipoint and connect your headset to ONLY ONE device** (either PC or phone). Let DualWave handle all switching and mixing cleanly (the app also shows a one-time reminder on first launch).
 >
@@ -62,7 +62,7 @@ Grab the ready-to-run binaries from [**GitHub Releases · v1.1.0**](https://gith
 
 ## 🚀 3-Step Quick Start
 
-1. **Launch Desktop App**: Extract `DualWave-v1.1.0-Windows-x64.zip`, run `dualwave-desktop.exe` (auto-locks a virtual speaker; if none is installed, click **1-Click Add Virtual Speaker** for the Microsoft WHQL-signed driver), then click **Pair / USB** to display the QR code.
+1. **Launch Desktop App (Zero-Config)**: Extract `DualWave-v1.2.0-Windows-x64.zip` and run `dualwave-desktop.exe`. On first launch, approve the single UAC prompt — DualWave automatically creates its built-in Microsoft WHQL-signed **`DualWave 虚拟扬声器`** in ~1 second (zero reboot, zero Steam/VB-Cable dependency) and locks Windows output to it automatically (auto-restoring your real speakers on exit). Click **Pair / USB** to show the QR code.
 2. **Instant Offline QR Pairing**: Open `DualWave` on Android, tap the top **Scan QR** icon (100% offline CameraX + ZXing, zero Google Play Services required) to complete an encrypted `X25519 + Ed25519` handshake automatically.
 3. **Enjoy Dual-Mode Audio**:
    - **Headset on PC (Default — PC Hub)**: Tap **Start Sending Phone Audio** on Android to stream mobile calls, music, or games to your PC headset with live mixing or auto-switch.

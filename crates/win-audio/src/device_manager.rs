@@ -20,9 +20,8 @@ pub enum DeviceError {
 #[serde(rename_all = "snake_case")]
 pub enum VirtualDeviceKind {
     DualWaveVirtual,
-    VbCable,
     FxSoundVirtual,
-    SteamStreaming,
+    VbCable,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,15 +42,13 @@ pub fn classify_virtual_device(friendly_name: &str) -> Option<VirtualDeviceKind>
     let lower = friendly_name.to_ascii_lowercase();
     if lower.contains("dualwave") {
         Some(VirtualDeviceKind::DualWaveVirtual)
-    } else if lower.contains("cable input") || lower.contains("vb-audio virtual cable") {
-        Some(VirtualDeviceKind::VbCable)
     } else if lower.contains("fxsound audio enhancer")
         || lower.contains("fxsound speakers")
         || lower.contains("dfx audio enhancer")
     {
         Some(VirtualDeviceKind::FxSoundVirtual)
-    } else if lower.contains("steam streaming") {
-        Some(VirtualDeviceKind::SteamStreaming)
+    } else if lower.contains("cable input") || lower.contains("vb-audio virtual cable") {
+        Some(VirtualDeviceKind::VbCable)
     } else {
         None
     }
@@ -363,9 +360,8 @@ pub fn pick_best_virtual_device_with_pref(
     }
     let priority = [
         VirtualDeviceKind::DualWaveVirtual,
-        VirtualDeviceKind::VbCable,
         VirtualDeviceKind::FxSoundVirtual,
-        VirtualDeviceKind::SteamStreaming,
+        VirtualDeviceKind::VbCable,
     ];
     for kind in priority {
         if kind == VirtualDeviceKind::FxSoundVirtual && fxsound_busy {
@@ -504,164 +500,4 @@ impl Drop for DefaultDeviceGuard {
     fn drop(&mut self) {
         self.restore();
     }
-}
-
-/// Installs the official Microsoft WHQL-signed VB-Audio Virtual Cable driver via elevated UAC prompt
-/// and attempts to label its playback endpoint `DualWave 虚拟扬声器` (never modifying Steam/hardware speakers).
-#[cfg(windows)]
-pub fn install_dualwave_virtual_speaker() -> Result<String, DeviceError> {
-    use std::fs;
-    use std::path::PathBuf;
-    use std::process::Command;
-
-    // Pick a clean writable staging folder (prefer non-C exe folder if writable, else %LOCALAPPDATA%)
-    let stage_dir: PathBuf = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("driver-setup")))
-        .filter(|d| fs::create_dir_all(d).is_ok())
-        .unwrap_or_else(|| {
-            let base = std::env::var("LOCALAPPDATA")
-                .map(PathBuf::from)
-                .unwrap_or_else(|_| std::env::temp_dir());
-            let d = base.join("DualWave").join("driver-setup");
-            let _ = fs::create_dir_all(&d);
-            d
-        });
-
-    let script_path = stage_dir.join("install_dualwave_virtual_speaker.ps1");
-    let status_path = stage_dir.join("install_result.txt");
-    let _ = fs::remove_file(&status_path);
-
-    let ps_script = r#"param([string]$WorkDir, [string]$StatusFile)
-$ErrorActionPreference = 'Stop'
-$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-function Write-Status([string]$msg) {
-    [System.IO.File]::WriteAllText($StatusFile, $msg, $utf8NoBom)
-}
-
-try {
-    New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
-    $renderKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render'
-
-    function Find-VbCableRenderKeys {
-        $found = @()
-        if (Test-Path $renderKey) {
-            Get-ChildItem $renderKey -ErrorAction SilentlyContinue | ForEach-Object {
-                $props = Join-Path $_.PSPath 'Properties'
-                if (Test-Path $props) {
-                    $p = Get-ItemProperty $props -ErrorAction SilentlyContinue
-                    $iface = [string]($p.'{b3f8fa53-0004-438e-9003-51a46e139bfc},6')
-                    $desc  = [string]($p.'{a45c254e-df1c-4efd-8020-67d146a850e0},2')
-                    $state = (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).DeviceState
-                    if ($state -eq 1 -and ($iface -like '*VB-Audio Virtual Cable*' -or $desc -like '*CABLE Input*' -or $desc -like '*DualWave*')) {
-                        $found += $_.PSPath
-                    }
-                }
-            }
-        }
-        return $found
-    }
-
-    $existing = @(Find-VbCableRenderKeys)
-    if ($existing.Count -eq 0) {
-        $zipFile = Join-Path $WorkDir 'VBCABLE_Driver_Pack45.zip'
-        $extractDir = Join-Path $WorkDir 'vbcable'
-        if (-not (Test-Path $zipFile)) {
-            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-            Invoke-WebRequest -Uri 'https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip' -OutFile $zipFile -UseBasicParsing -TimeoutSec 45
-        }
-        if (Test-Path $extractDir) { Remove-Item -Recurse -Force $extractDir }
-        Expand-Archive -Path $zipFile -DestinationPath $extractDir -Force
-
-        $setupExe = Join-Path $extractDir 'VBCABLE_Setup_x64.exe'
-        if (-not (Test-Path $setupExe)) {
-            $setupExe = (Get-ChildItem -Recurse -Path $extractDir -Filter 'VBCABLE_Setup_x64.exe' | Select-Object -First 1).FullName
-        }
-        if (-not $setupExe -or -not (Test-Path $setupExe)) {
-            throw '未在驱动包中找到 VBCABLE_Setup_x64.exe'
-        }
-
-        $proc = Start-Process -FilePath $setupExe -ArgumentList '-i','-h' -WorkingDirectory (Split-Path $setupExe) -PassThru -Wait
-        Start-Sleep -Seconds 2
-
-        # Wait up to 8 seconds for Windows Audio Service to expose the new endpoint
-        for ($i = 0; $i -lt 8; $i++) {
-            $existing = @(Find-VbCableRenderKeys)
-            if ($existing.Count -gt 0) { break }
-            Start-Sleep -Seconds 1
-        }
-    }
-
-    # Try labeling VB-Cable playback endpoint cleanly as "DualWave 虚拟扬声器" (safe best-effort)
-    $renamed = $false
-    foreach ($epKey in $existing) {
-        try {
-            $props = Join-Path $epKey 'Properties'
-            Set-ItemProperty -Path $props -Name '{a45c254e-df1c-4efd-8020-67d146a850e0},2' -Value 'DualWave 虚拟扬声器' -ErrorAction Stop
-            $renamed = $true
-        } catch {
-            # TrustedInstaller ACL may guard direct registry rename on some Win11 builds; VB-Cable still works natively!
-        }
-    }
-
-    if ($existing.Count -gt 0) {
-        if ($renamed) {
-            Write-Status 'OK:已成功新增「DualWave 虚拟扬声器」（官方 WHQL 签名）并自动锁定！'
-        } else {
-            Write-Status 'OK:已成功安装官方 WHQL 虚拟扬声器（CABLE Input）并自动锁定！'
-        }
-    } else {
-        Write-Status 'REBOOT:官方 WHQL 虚拟扬声器驱动已安装，请重启一次电脑后即可在声音输出中看到并自动锁定。'
-    }
-} catch {
-    Write-Status ('ERR:' + $_.Exception.Message)
-    exit 1
-}
-"#;
-
-    fs::write(&script_path, ps_script)
-        .map_err(|e| DeviceError::Win32(format!("无法写入驱动安装脚本: {e}")))?;
-
-    // Launch elevated via UAC (`Start-Process -Verb RunAs -Wait`)
-    let launcher_cmd = format!(
-        "$p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -PassThru -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','{}','-WorkDir','{}','-StatusFile','{}'); exit $p.ExitCode",
-        script_path.display().to_string().replace('\'', "''"),
-        stage_dir.display().to_string().replace('\'', "''"),
-        status_path.display().to_string().replace('\'', "''"),
-    );
-
-    let output = Command::new("powershell.exe")
-        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &launcher_cmd])
-        .output()
-        .map_err(|e| DeviceError::Win32(format!("启动管理员安装程序失败: {e}")))?;
-
-    if let Ok(raw) = fs::read_to_string(&status_path) {
-        let trimmed = raw.trim();
-        if let Some(msg) = trimmed.strip_prefix("OK:") {
-            return Ok(msg.to_string());
-        }
-        if let Some(msg) = trimmed.strip_prefix("REBOOT:") {
-            return Ok(msg.to_string());
-        }
-        if let Some(err) = trimmed.strip_prefix("ERR:") {
-            return Err(DeviceError::Win32(format!("安装虚拟扬声器失败：{err}")));
-        }
-    }
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        if stderr.is_empty() {
-            return Err(DeviceError::Win32(
-                "已取消管理员授权或安装未完成，请重试并在 UAC 弹窗点击「是」。".into(),
-            ));
-        }
-        return Err(DeviceError::Win32(format!("安装虚拟扬声器失败：{stderr}")));
-    }
-
-    Ok("官方 WHQL 虚拟扬声器安装流程已执行，正在重新扫描音频设备。".into())
-}
-
-#[cfg(not(windows))]
-pub fn install_dualwave_virtual_speaker() -> Result<String, DeviceError> {
-    Err(DeviceError::UnsupportedPlatform)
 }

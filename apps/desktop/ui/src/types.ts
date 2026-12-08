@@ -17,6 +17,7 @@ export interface AppPreferences {
   ui_style: UiStylePref;
   default_lite_view: boolean;
   dismissed_multipoint_notice: boolean;
+  auto_virtual_driver_declined: boolean;
   extensions: Record<string, unknown>;
 }
 
@@ -67,7 +68,7 @@ export interface AudioDeviceInfo {
   id: string;
   friendly_name: string;
   is_default: boolean;
-  virtual_kind: "dual_wave_virtual" | "vb_cable" | "fx_sound_virtual" | "steam_streaming" | null;
+  virtual_kind: "dual_wave_virtual" | "fx_sound_virtual" | "vb_cable" | null;
 }
 
 export interface WinAudioStatus {
