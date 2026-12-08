@@ -567,7 +567,7 @@ impl AppState {
                     cfg.arbiter.clone()
                 };
                 {
-                    let mut eng = self.engine.lock();
+                    let eng = self.engine.lock();
                     eng.set_role(new_role);
                     eng.set_arbiter_config(cloned);
                     eng.set_latency_tier(latency_tier);

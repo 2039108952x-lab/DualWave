@@ -51,9 +51,10 @@ Grab the ready-to-run binaries from [**GitHub Releases · v1.2.1**](https://gith
 
 | Platform | Direct Download | How to Run | Requirement |
 | :--- | :--- | :--- | :--- |
-| **Windows Desktop** | [**DualWave-v1.2.1-Windows-x64.zip**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.2.1/DualWave-v1.2.1-Windows-x64.zip) | Unzip and run `dualwave-desktop.exe` — **embeds a Microsoft WHQL-signed virtual speaker that auto-installs & auto-locks on first launch** (no Steam, no VB-Cable, no reboot) | Windows 10 / 11 (64-bit) |
+| **Windows (Single EXE · Recommended)** | [**DualWave-v1.2.1-Windows-x64.exe**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.2.1/DualWave-v1.2.1-Windows-x64.exe) | **Download & double-click directly** — true standalone single `.exe` (no unzip, zero external DLLs; embeds official `WebView2Loader` & WHQL virtual speaker) | Windows 10 / 11 (64-bit) |
+| **Windows (Portable ZIP)** | [**DualWave-v1.2.1-Windows-x64.zip**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.2.1/DualWave-v1.2.1-Windows-x64.zip) | Smaller compressed archive containing `dualwave-desktop.exe`, `LICENSE`, and usage guide | Windows 10 / 11 (64-bit) |
 | **Android Phone & Tablet** | [**DualWave-v1.2.1-Android.apk**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.2.1/DualWave-v1.2.1-Android.apk) | Install directly (`arm64-v8a` + `armeabi-v7a`, 16KB page aligned) | Android 10+ (API 29+) |
-| **Checksums** | [**SHA256SUMS.txt**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.2.1/SHA256SUMS.txt) | Verify ZIP & APK integrity | All |
+| **Checksums** | [**SHA256SUMS.txt**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.2.1/SHA256SUMS.txt) | Verify EXE, ZIP & APK integrity | All |
 
 > **⚠️ Important Tip for Multipoint Headsets**: If your headset already has hardware dual-connection (Bluetooth multipoint or 2.4G + BT), **disable hardware multipoint and connect your headset to ONLY ONE device** (either PC or phone). Let DualWave handle all switching and mixing cleanly (the app also shows a one-time reminder on first launch).
 >

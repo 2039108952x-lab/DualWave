@@ -9,6 +9,8 @@
 
 mod prefs;
 mod state;
+#[cfg(all(target_os = "windows", not(target_env = "msvc")))]
+mod webview2_shim;
 
 use std::sync::Arc;
 

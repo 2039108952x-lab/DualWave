@@ -32,9 +32,10 @@
 
 | 平台 | 直接下载文件 | 使用方式 | 系统要求 |
 | :--- | :--- | :--- | :--- |
-| **Windows 桌面端** | [**DualWave-v1.2.1-Windows-x64.zip**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.2.1/DualWave-v1.2.1-Windows-x64.zip) | 解压双击 `dualwave-desktop.exe`：**首次打开自动离线新增内置 WHQL「DualWave 虚拟扬声器」并自动锁定**（不依赖 Steam / VB-Cable，免重启） | Windows 10 / 11 (64-bit) |
+| **Windows 单文件版（推荐）** | [**DualWave-v1.2.1-Windows-x64.exe**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.2.1/DualWave-v1.2.1-Windows-x64.exe) | **免解压、下载直接双击运行**（零外置 DLL，内置微软签名 `WebView2Loader` 与 WHQL「DualWave 虚拟扬声器」，首次自动安装并锁定） | Windows 10 / 11 (64-bit) |
+| **Windows 压缩包版** | [**DualWave-v1.2.1-Windows-x64.zip**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.2.1/DualWave-v1.2.1-Windows-x64.zip) | 体积更小的便携压缩包（内含单文件 `dualwave-desktop.exe`、`LICENSE` 与 `使用说明.txt`） | Windows 10 / 11 (64-bit) |
 | **Android 手机 / 平板端** | [**DualWave-v1.2.1-Android.apk**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.2.1/DualWave-v1.2.1-Android.apk) | 传到手机或平板直接安装（内置 `arm64-v8a` + `armeabi-v7a` 双架构与 16KB 页对齐） | Android 10+ (API 29+) |
-| **校验文件** | [**SHA256SUMS.txt**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.2.1/SHA256SUMS.txt) | 核对压缩包与 APK 完整性 | 全平台 |
+| **校验文件** | [**SHA256SUMS.txt**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.2.1/SHA256SUMS.txt) | 核对 EXE / ZIP / APK 完整性 | 全平台 |
 
 > **⚠️ 重要提醒**：如果你的耳机自带硬件双连接（蓝牙一拖二 / 2.4G+蓝牙同时连电脑和手机），请先**关闭耳机自带双连接并只连接一台设备**（连电脑或连手机均可），双设备切换与同时发声全部交由 DualWave 统一接管（首次打开软件也会有一次性提醒弹窗）。
 >
