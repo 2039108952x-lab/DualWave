@@ -12,18 +12,26 @@ type SettingsTab = "general" | "appearance" | "audio" | "extensions";
 interface SettingsDialogProps {
   open: boolean;
   snapshot: AppSnapshot;
+  installingVirtual: boolean;
   onClose: () => void;
   onUpdatePreferences: (next: AppPreferences) => Promise<void>;
   onTogglePreferVirtual: (prefer: boolean) => Promise<void>;
+  onSelectVirtualDevice: (deviceId: string | null) => Promise<void>;
+  onInstallVirtualSpeaker: () => Promise<void>;
+  onRescanAudioDevices: () => Promise<void>;
   onToggleTrueBypass: (bypass: boolean) => Promise<void>;
 }
 
 export function SettingsDialog({
   open,
   snapshot,
+  installingVirtual,
   onClose,
   onUpdatePreferences,
   onTogglePreferVirtual,
+  onSelectVirtualDevice,
+  onInstallVirtualSpeaker,
+  onRescanAudioDevices,
   onToggleTrueBypass,
 }: SettingsDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -319,20 +327,75 @@ export function SettingsDialog({
                 </div>
 
                 <div className="setting-group">
-                  <div className="card-title">音频引擎偏好</div>
+                  <div className="row-between">
+                    <div className="card-title">虚拟扬声器调度（类 FxSound 自动锁定）</div>
+                    <span className={`pill ${snapshot.audio_status.virtual_locked ? "usb" : ""}`}>
+                      {snapshot.audio_status.virtual_locked ? "🔒 已自动锁定" : "未锁定"}
+                    </span>
+                  </div>
                   <div className="setting-row">
                     <div className="setting-label">
-                      <strong>优先使用虚拟声卡完整模式</strong>
+                      <strong>打开软件自动锁定虚拟扬声器</strong>
                       <span className="muted">
-                        自动检测并接管可用虚拟声卡，原版 FxSound 运行时自动避让
+                        启动后自动将 Windows 默认输出锁到虚拟扬声器（传手机时电脑物理外放 0 dB 静音），退出软件自动恢复原扬声器
                       </span>
                     </div>
                     <input
                       type="checkbox"
-                      aria-label="优先使用虚拟声卡完整模式"
-                      checked={snapshot.audio_status.track === "virtual_full"}
+                      aria-label="打开软件自动锁定虚拟扬声器"
+                      checked={snapshot.prefer_virtual}
                       onChange={(e) => onTogglePreferVirtual(e.target.checked)}
                     />
+                  </div>
+                  <div className="setting-row">
+                    <div className="setting-label">
+                      <strong>优先锁定的虚拟扬声器</strong>
+                      <span className="muted">
+                        默认按 DualWave 虚拟扬声器 → VB-Cable → FxSound → Steam Streaming Speakers 优先级自动选择
+                      </span>
+                    </div>
+                    <select
+                      aria-label="优先锁定的虚拟扬声器"
+                      className="field"
+                      style={{ maxWidth: 220 }}
+                      value={snapshot.preferred_virtual_device_id ?? ""}
+                      onChange={(e) => onSelectVirtualDevice(e.target.value || null)}
+                    >
+                      <option value="">自动选择最优（推荐）</option>
+                      {snapshot.devices
+                        .filter((d) => d.virtual_kind !== null)
+                        .map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {d.friendly_name}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                  <div className="setting-row">
+                    <div className="setting-label">
+                      <strong>一键新增独立 DualWave 虚拟扬声器（WHQL 正式签名）</strong>
+                      <span className="muted">
+                        自动安装官方 1.26MB VB-Audio WHQL 驱动并命名为「DualWave 虚拟扬声器」，兼容 Win11 安全启动且与 Steam/Sunshine 互不干扰
+                      </span>
+                    </div>
+                    <div className="row" style={{ gap: 6, flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={installingVirtual}
+                        onClick={onRescanAudioDevices}
+                      >
+                        刷新设备
+                      </button>
+                      <button
+                        type="button"
+                        className="btn primary"
+                        disabled={installingVirtual}
+                        onClick={onInstallVirtualSpeaker}
+                      >
+                        {installingVirtual ? "正在安装…" : "+ 新增虚拟扬声器"}
+                      </button>
+                    </div>
                   </div>
                   <div className="setting-row">
                     <div className="setting-label">
@@ -358,7 +421,7 @@ export function SettingsDialog({
                   <div className="card-title">版本信息</div>
                   <div className="row-between">
                     <strong>DualWave · 虚拟双模耳机中枢</strong>
-                    <span className="tabular muted">v1.0.1 · 终版 (AGPL-3.0)</span>
+                    <span className="tabular muted">v1.1.0 · 终版 (AGPL-3.0)</span>
                   </div>
                   <span className="muted">
                     内置 1:1 FxSound DSP 引擎 · X25519 + ChaCha20-Poly1305 局域网/USB 加密无损音频通道

@@ -70,6 +70,7 @@ export function App() {
   const [pairOpen, setPairOpen] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [closeConfirmOpen, setCloseConfirmOpen] = useState<boolean>(false);
+  const [installingVirtual, setInstallingVirtual] = useState<boolean>(false);
   const initializedViewRef = useRef<boolean>(false);
 
   const bandsRef = useRef<number[]>(new Array(10).fill(0));
@@ -163,12 +164,12 @@ export function App() {
           remoteDotRef.current.classList.toggle("live", tick.remote_rms_db > -48);
         }
 
-        const discreteKey = `${tick.active_exclusive_device ?? ""}|${tick.active_peer?.peer_device_id ?? ""}|${tick.active_peer?.transport ?? ""}|${tick.fxsound_conflict}|${tick.track}|${tick.mode}|${tick.role}|${tick.dsp_power}|${tick.latency_tier}`;
+        const discreteKey = `${tick.active_exclusive_device ?? ""}|${tick.active_peer?.peer_device_id ?? ""}|${tick.active_peer?.transport ?? ""}|${tick.fxsound_conflict}|${tick.track}|${tick.virtual_locked}|${tick.virtual_device_name ?? ""}|${tick.mode}|${tick.role}|${tick.dsp_power}|${tick.latency_tier}`;
         if (discreteKey !== lastDiscreteRef.current) {
           const prevKey = lastDiscreteRef.current;
           lastDiscreteRef.current = discreteKey;
           setTelemetry(tick);
-          // Sync discrete backend mutations (tray menu, global hotkeys Ctrl+Alt+M/E/S, mobile QR scan-in)
+          // Sync discrete backend mutations (tray menu, global hotkeys Ctrl+Alt+M/E/S, mobile QR scan-in, virtual lock changes)
           if (prevKey !== "") {
             setSnap((prev) => {
               if (!prev) return prev;
@@ -181,7 +182,8 @@ export function App() {
                 prev.audio_status.role !== tick.role ||
                 prev.dsp.power !== tick.dsp_power ||
                 prev.audio_status.latency_tier !== tick.latency_tier ||
-                prev.audio_status.track !== tick.track;
+                prev.audio_status.track !== tick.track ||
+                prev.audio_status.virtual_locked !== tick.virtual_locked;
               if (!needUpdate) return prev;
               return {
                 ...prev,
@@ -193,6 +195,7 @@ export function App() {
                   role: tick.role,
                   latency_tier: tick.latency_tier,
                   track: tick.track,
+                  virtual_locked: tick.virtual_locked,
                   fxsound_conflict: tick.fxsound_conflict,
                 },
               };
@@ -381,6 +384,21 @@ export function App() {
     }
   };
 
+  const handleInstallVirtualSpeaker = async () => {
+    if (installingVirtual) return;
+    setInstallingVirtual(true);
+    showToast("正在拉取并安装官方 WHQL 虚拟扬声器，请在系统 UAC 弹窗点「是」…");
+    try {
+      const res = await api.installVirtualSpeaker();
+      setSnap(res.snapshot);
+      showToast(res.message);
+    } catch (err) {
+      showToast(String(err));
+    } finally {
+      setInstallingVirtual(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="app-shell">
@@ -408,6 +426,16 @@ export function App() {
   const activePeer = telemetry?.active_peer ?? snap.active_peer;
   const fxsoundConflict = telemetry?.fxsound_conflict ?? snap.audio_status.fxsound_conflict;
   const track = telemetry?.track ?? snap.audio_status.track;
+  const virtualLocked = telemetry?.virtual_locked ?? snap.audio_status.virtual_locked;
+  const lockedVirtualName =
+    telemetry?.virtual_device_name ?? snap.audio_status.virtual_device?.friendly_name ?? null;
+  const lockedVirtualKind = snap.audio_status.virtual_device?.virtual_kind ?? null;
+  const hasDedicatedVirtual = snap.devices.some(
+    (d) => d.virtual_kind === "dual_wave_virtual" || d.virtual_kind === "vb_cable"
+  );
+  const shortVirtualName = lockedVirtualName
+    ? lockedVirtualName.replace(/^扬声器\s*\((.+)\)$/, "$1")
+    : "虚拟扬声器";
 
   const realDevices = snap.devices.filter((d) => d.virtual_kind === null);
   const policyValue =
@@ -439,14 +467,27 @@ export function App() {
           <div className="brand-title">
             <span className="brand-name">DualWave</span>
             <span className="brand-sub">
-              {track === "virtual_full"
-                ? "虚拟声卡完整模式（PC+安卓全局 1:1 FxSound DSP）"
-                : "免驱会话控音模式（支持双模切换 + 远端 DSP）"}
+              {virtualLocked
+                ? snap.audio_status.role === "source"
+                  ? "虚拟扬声器已自动锁定 · 电脑物理外放静音，仅无损发往手机耳机"
+                  : "虚拟扬声器已自动锁定（PC+安卓全局 1:1 FxSound DSP · 退出自动恢复）"
+                : "免驱会话控音模式（开启虚拟扬声器锁定可防电脑外放漏音）"}
             </span>
           </div>
         </div>
 
         <div className="topbar-actions">
+          <span
+            className={`pill ${virtualLocked ? "usb" : ""}`}
+            title={
+              virtualLocked
+                ? `已自动锁定 Windows 默认输出至：${lockedVirtualName}（退出软件自动恢复原扬声器）`
+                : "当前未锁定虚拟扬声器"
+            }
+          >
+            {virtualLocked ? `🔒 ${shortVirtualName}` : "🔓 未锁定虚拟扬声器"}
+          </span>
+
           <span
             className={`pill ${
               activePeer ? (activePeer.transport === "usb_wired" ? "usb" : "connected") : ""
@@ -679,13 +720,17 @@ export function App() {
         <div className="card">
           <div className="card-header">
             <span className="card-title">双通道音量与目标耳机</span>
-            <label className="row muted" style={{ cursor: "pointer", fontSize: 11 }}>
+            <label
+              className="row muted"
+              style={{ cursor: "pointer", fontSize: 11.5 }}
+              title="打开软件自动将 Windows 默认输出锁定到虚拟扬声器，退出软件自动恢复"
+            >
               <input
                 type="checkbox"
-                checked={track === "virtual_full"}
+                checked={snap.prefer_virtual}
                 onChange={async (e) => setSnap(await api.setPreferVirtual(e.target.checked))}
               />
-              优先虚拟声卡
+              自动锁定虚拟扬声器
             </label>
           </div>
 
@@ -812,32 +857,71 @@ export function App() {
             </div>
           </div>
 
-          <div className="row">
-            <select
-              aria-label="目标输出耳机"
-              className="field"
-              value={currentRealId}
-              onChange={async (e) => setSnap(await api.setTargetRealDevice(e.target.value))}
-            >
-              {realDevices.length === 0 && <option value="">未检测到物理输出设备</option>}
-              {realDevices.map((d) => (
-                <option key={d.id} value={d.id}>
-                  🎧 {d.friendly_name}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              className="btn"
-              title="将当前预设绑定到这副耳机，下次插入自动恢复"
-              disabled={!currentRealId}
-              onClick={async () => {
-                setSnap(await api.bindPresetToCurrentHeadphone(snap.selected_preset));
-                showToast(`已为当前耳机绑定预设「${snap.selected_preset}」`);
-              }}
-            >
-              {boundPreset === snap.selected_preset ? "已绑耳机" : "绑到耳机"}
-            </button>
+          {snap.audio_status.role === "hub" ? (
+            <div className="row">
+              <select
+                aria-label="目标输出耳机"
+                className="field"
+                value={currentRealId}
+                onChange={async (e) => setSnap(await api.setTargetRealDevice(e.target.value))}
+              >
+                {realDevices.length === 0 && <option value="">未检测到物理输出设备</option>}
+                {realDevices.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    🎧 {d.friendly_name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="btn"
+                title="将当前预设绑定到这副耳机，下次插入自动恢复"
+                disabled={!currentRealId}
+                onClick={async () => {
+                  setSnap(await api.bindPresetToCurrentHeadphone(snap.selected_preset));
+                  showToast(`已为当前耳机绑定预设「${snap.selected_preset}」`);
+                }}
+              >
+                {boundPreset === snap.selected_preset ? "已绑耳机" : "绑到耳机"}
+              </button>
+            </div>
+          ) : null}
+
+          <div className={`vs-status-bar ${virtualLocked ? "ok" : "warn"}`}>
+            <span className="vs-status-text">
+              {virtualLocked ? (
+                snap.audio_status.role === "source" ? (
+                  <>
+                    <strong>🔇 电脑外放已静音</strong> · 已锁定 {shortVirtualName} 专供发往手机
+                  </>
+                ) : (
+                  <>
+                    <strong>🔒 已锁定 {shortVirtualName}</strong> · 全局调度与 1:1 DSP 已接管
+                  </>
+                )
+              ) : snap.prefer_virtual ? (
+                <>⚠ 未检测到虚拟扬声器，传手机时电脑扬声器也会同时出声</>
+              ) : (
+                <>⚠ 已关闭虚拟扬声器锁定，传手机时电脑扬声器会同时发声</>
+              )}
+            </span>
+            {!hasDedicatedVirtual ? (
+              <button
+                type="button"
+                className={`btn ${virtualLocked ? "cyan-outline" : "primary"}`}
+                style={{ padding: "4px 9px", fontSize: 11.5 }}
+                disabled={installingVirtual}
+                onClick={handleInstallVirtualSpeaker}
+              >
+                {installingVirtual
+                  ? "安装中…"
+                  : virtualLocked && lockedVirtualKind === "steam_streaming"
+                    ? "+ 新增专属扬声器"
+                    : "一键新增虚拟扬声器"}
+              </button>
+            ) : (
+              <span className="vs-whql-tag">WHQL 专属</span>
+            )}
           </div>
         </div>
       </section>
@@ -1152,9 +1236,18 @@ export function App() {
       <SettingsDialog
         open={settingsOpen}
         snapshot={snap}
+        installingVirtual={installingVirtual}
         onClose={() => setSettingsOpen(false)}
         onUpdatePreferences={handleUpdatePreferences}
         onTogglePreferVirtual={async (prefer) => setSnap(await api.setPreferVirtual(prefer))}
+        onSelectVirtualDevice={async (deviceId) =>
+          setSnap(await api.setPreferredVirtualDevice(deviceId))
+        }
+        onInstallVirtualSpeaker={handleInstallVirtualSpeaker}
+        onRescanAudioDevices={async () => {
+          setSnap(await api.rescanAudioDevices());
+          showToast("已重新扫描 Windows 音频输出设备");
+        }}
         onToggleTrueBypass={async (bypass) => updateDspLive({ true_bypass_when_off: bypass }, true)}
       />
 

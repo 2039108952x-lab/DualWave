@@ -1581,7 +1581,7 @@ private fun SettingsTab(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text("DualWave · 虚拟双模耳机中枢", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
-                        Text("v1.0.1 · 终版", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = palette.accentLink)
+                        Text("v1.1.0 · 终版", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = palette.accentLink)
                     }
                     Text(
                         "声学双波环品牌视觉 · 1:1 FxSound DSP 引擎 · X25519 + ChaCha20-Poly1305 加密无损局域网 / USB 隧道 · 离线 CameraX 扫码秒连（AGPL-3.0）",

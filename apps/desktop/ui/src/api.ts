@@ -31,6 +31,7 @@ let mockState: AppSnapshot = {
     running: true,
     role: "hub",
     track: "driverless_fallback",
+    virtual_locked: false,
     virtual_device: null,
     target_real_device: {
       id: "realtek-1",
@@ -104,6 +105,8 @@ let mockState: AppSnapshot = {
   remote_volume: 1.0,
   remote_muted: false,
   spectrum: [0.3, 0.45, 0.52, 0.4, 0.35, 0.48, 0.32, 0.25, 0.18, 0.1],
+  prefer_virtual: true,
+  preferred_virtual_device_id: null,
   preferences: {
     autostart_enabled: false,
     start_minimized: true,
@@ -139,6 +142,8 @@ export const api = {
         active_peer: mockState.active_peer,
         fxsound_conflict: mockState.audio_status.fxsound_conflict,
         track: mockState.audio_status.track,
+        virtual_locked: mockState.audio_status.virtual_locked,
+        virtual_device_name: mockState.audio_status.virtual_device?.friendly_name ?? null,
         mode: mockState.arbiter.mode,
         role: mockState.audio_status.role,
         dsp_power: mockState.dsp.power,
@@ -290,10 +295,35 @@ export const api = {
 
   async setPreferVirtual(prefer: boolean): Promise<AppSnapshot> {
     if (!isTauri()) {
+      mockState.prefer_virtual = prefer;
+      mockState.audio_status.virtual_locked = prefer;
       mockState.audio_status.track = prefer ? "virtual_full" : "driverless_fallback";
       return structuredClone(mockState);
     }
     return invoke<AppSnapshot>("set_prefer_virtual", { prefer });
+  },
+
+  async setPreferredVirtualDevice(deviceId: string | null): Promise<AppSnapshot> {
+    if (!isTauri()) {
+      mockState.preferred_virtual_device_id = deviceId;
+      return structuredClone(mockState);
+    }
+    return invoke<AppSnapshot>("set_preferred_virtual_device", { deviceId });
+  },
+
+  async rescanAudioDevices(): Promise<AppSnapshot> {
+    if (!isTauri()) return structuredClone(mockState);
+    return invoke<AppSnapshot>("rescan_audio_devices");
+  },
+
+  async installVirtualSpeaker(): Promise<{ message: string; snapshot: AppSnapshot }> {
+    if (!isTauri()) {
+      return {
+        message: "预览模式：已在真实 Windows 环境支持一键安装官方 WHQL 虚拟扬声器",
+        snapshot: structuredClone(mockState),
+      };
+    }
+    return invoke<{ message: string; snapshot: AppSnapshot }>("install_virtual_speaker");
   },
 
   async setLatencyTier(tier: LatencyTier): Promise<AppSnapshot> {

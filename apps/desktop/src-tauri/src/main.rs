@@ -29,6 +29,12 @@ struct ImportResult {
     snapshot: AppSnapshot,
 }
 
+#[derive(Serialize)]
+struct VirtualSpeakerInstallResult {
+    message: String,
+    snapshot: AppSnapshot,
+}
+
 #[tauri::command]
 fn get_snapshot(st: State<'_, Arc<AppState>>) -> AppSnapshot {
     st.snapshot()
@@ -133,6 +139,30 @@ fn set_target_real_device(st: State<'_, Arc<AppState>>, device_id: String) -> Ap
 #[tauri::command]
 fn set_prefer_virtual(st: State<'_, Arc<AppState>>, prefer: bool) -> AppSnapshot {
     st.set_prefer_virtual(prefer)
+}
+
+#[tauri::command]
+fn set_preferred_virtual_device(
+    st: State<'_, Arc<AppState>>,
+    device_id: Option<String>,
+) -> AppSnapshot {
+    st.set_preferred_virtual_device(device_id)
+}
+
+#[tauri::command]
+fn rescan_audio_devices(st: State<'_, Arc<AppState>>) -> AppSnapshot {
+    st.rescan_audio_devices()
+}
+
+#[tauri::command]
+async fn install_virtual_speaker(
+    st: State<'_, Arc<AppState>>,
+) -> Result<VirtualSpeakerInstallResult, String> {
+    let state = Arc::clone(st.inner());
+    let (message, snapshot) = tauri::async_runtime::spawn_blocking(move || state.install_virtual_speaker())
+        .await
+        .map_err(|e| format!("安装线程异常：{e}"))??;
+    Ok(VirtualSpeakerInstallResult { message, snapshot })
 }
 
 #[tauri::command]
@@ -369,6 +399,9 @@ fn main() {
             bind_preset_to_current_headphone,
             set_target_real_device,
             set_prefer_virtual,
+            set_preferred_virtual_device,
+            rescan_audio_devices,
+            install_virtual_speaker,
             set_latency_tier,
             pair_with_peer,
             connect_usb_tunnel,

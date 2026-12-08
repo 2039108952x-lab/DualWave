@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use transport::TransportNode;
 
 use crate::device_manager::{
-    enumerate_render_devices, is_fxsound_process_running, pick_best_virtual_device,
+    enumerate_render_devices, is_fxsound_process_running, pick_best_virtual_device_with_pref,
     pick_default_real_device, AudioDeviceInfo, DefaultDeviceGuard, DeviceError,
 };
 use crate::media_control::send_media_play_pause_key;
@@ -49,6 +49,7 @@ pub struct WinAudioStatus {
     pub running: bool,
     pub role: DeviceRole,
     pub track: WinEngineTrack,
+    pub virtual_locked: bool,
     pub virtual_device: Option<AudioDeviceInfo>,
     pub target_real_device: Option<AudioDeviceInfo>,
     pub fxsound_conflict: bool,
@@ -65,6 +66,7 @@ impl Default for WinAudioStatus {
             running: false,
             role: DeviceRole::Hub,
             track: WinEngineTrack::DriverlessFallback,
+            virtual_locked: false,
             virtual_device: None,
             target_real_device: None,
             fxsound_conflict: false,
@@ -81,6 +83,7 @@ struct SharedState {
     mixer: Mutex<AudioMixer>,
     role: RwLock<DeviceRole>,
     prefer_virtual: AtomicBool,
+    selected_virtual_device_id: RwLock<Option<String>>,
     selected_real_device_id: RwLock<Option<String>>,
     latency_tier: RwLock<LatencyTier>,
     status: RwLock<WinAudioStatus>,
@@ -110,6 +113,7 @@ impl WinAudioEngine {
             mixer: Mutex::new(mixer),
             role: RwLock::new(DeviceRole::Hub),
             prefer_virtual: AtomicBool::new(true),
+            selected_virtual_device_id: RwLock::new(None),
             selected_real_device_id: RwLock::new(None),
             latency_tier: RwLock::new(LatencyTier::Balanced),
             status: RwLock::new(WinAudioStatus::default()),
@@ -186,6 +190,15 @@ impl WinAudioEngine {
 
     pub fn set_prefer_virtual(&self, prefer: bool) {
         self.shared.prefer_virtual.store(prefer, Ordering::Relaxed);
+        self.shared.device_dirty.store(true, Ordering::Release);
+    }
+
+    pub fn set_preferred_virtual_device(&self, device_id: Option<String>) {
+        *self.shared.selected_virtual_device_id.write() = device_id;
+        self.shared.device_dirty.store(true, Ordering::Release);
+    }
+
+    pub fn trigger_rescan(&self) {
         self.shared.device_dirty.store(true, Ordering::Release);
     }
 
@@ -457,6 +470,9 @@ mod win_worker {
         });
 
         let mut unavailable_wait = false;
+        // Persistent FxSound-style virtual speaker lock held continuously across Hub <-> Source switches
+        // and Windows hotplug events; automatically restores the user's real speaker on unlock or exit!
+        let mut default_guard = DefaultDeviceGuard::new();
 
         while !shared.stop.load(Ordering::Acquire) {
             if unavailable_wait {
@@ -480,8 +496,10 @@ mod win_worker {
             };
 
             let fxsound_conflict = is_fxsound_process_running();
-            let virtual_dev = if shared.prefer_virtual.load(Ordering::Relaxed) {
-                pick_best_virtual_device(&devices)
+            let prefer_virtual = shared.prefer_virtual.load(Ordering::Relaxed);
+            let preferred_v_id = shared.selected_virtual_device_id.read().clone();
+            let virtual_dev = if prefer_virtual {
+                pick_best_virtual_device_with_pref(&devices, preferred_v_id.as_deref())
             } else {
                 None
             };
@@ -492,7 +510,36 @@ mod win_worker {
                     .or_else(|| pick_default_real_device(&devices))
             };
 
-            let track = if role == DeviceRole::Hub && virtual_dev.is_some() && selected_real.is_some()
+            // Lock Windows Default Playback to the chosen virtual speaker in BOTH Hub and Source roles!
+            // - Hub role: Windows -> Virtual Speaker -> DualWave Mixer/DSP -> ONLY Target Headphone
+            // - Source role: Windows -> Virtual Speaker (PC physical speakers 100% SILENT!) -> Phone Headphones
+            let mut virtual_locked = false;
+            let mut lock_error: Option<String> = None;
+            if let Some(ref vdev) = virtual_dev {
+                let fallback_real = selected_real.as_ref().map(|d| d.id.as_str());
+                shared.ignore_device_changes.store(true, Ordering::Release);
+                match default_guard.ensure_locked(&vdev.id, vdev.is_default, fallback_real) {
+                    Ok(switched) => {
+                        virtual_locked = true;
+                        if switched {
+                            thread::sleep(Duration::from_millis(80));
+                        }
+                    }
+                    Err(e) => {
+                        lock_error = Some(format!("锁定虚拟扬声器失败：{e}"));
+                    }
+                }
+                shared.device_dirty.store(false, Ordering::Release);
+                shared.ignore_device_changes.store(false, Ordering::Release);
+            } else if default_guard.is_taken_over() {
+                shared.ignore_device_changes.store(true, Ordering::Release);
+                default_guard.restore();
+                thread::sleep(Duration::from_millis(80));
+                shared.device_dirty.store(false, Ordering::Release);
+                shared.ignore_device_changes.store(false, Ordering::Release);
+            }
+
+            let track = if virtual_locked && (role == DeviceRole::Source || selected_real.is_some())
             {
                 WinEngineTrack::VirtualFull
             } else {
@@ -504,23 +551,31 @@ mod win_worker {
                 st.running = true;
                 st.role = role;
                 st.track = track;
+                st.virtual_locked = virtual_locked;
                 st.virtual_device = virtual_dev.clone();
                 st.target_real_device = selected_real.clone();
                 st.fxsound_conflict = fxsound_conflict;
-                st.last_error = None;
+                st.last_error = lock_error;
             }
 
             let res = match role {
-                DeviceRole::Hub => match (track, virtual_dev, selected_real) {
-                    (WinEngineTrack::VirtualFull, Some(vdev), Some(rdev)) => {
-                        run_hub_virtual_loop(local_id, &shared, &transport, &vdev, &rdev)
+                DeviceRole::Hub => match (virtual_locked, virtual_dev.as_ref(), selected_real.as_ref()) {
+                    (true, Some(vdev), Some(rdev)) => {
+                        run_hub_virtual_loop(local_id, &shared, &transport, vdev, rdev)
                     }
                     (_, _, Some(rdev)) => {
-                        run_hub_driverless_loop(local_id, &shared, &transport, &rdev)
+                        run_hub_driverless_loop(local_id, &shared, &transport, rdev)
                     }
                     _ => Err("No real playback audio device available".into()),
                 },
-                DeviceRole::Source => run_source_loop(local_id, &shared, &transport),
+                DeviceRole::Source => {
+                    let cap_dev = if virtual_locked {
+                        virtual_dev.as_ref()
+                    } else {
+                        None
+                    };
+                    run_source_loop(local_id, &shared, &transport, cap_dev)
+                }
             };
 
             if let Err(err) = res {
@@ -539,15 +594,25 @@ mod win_worker {
             }
         }
 
+        // Always restore the user's real physical speaker/headphone when DualWave exits!
+        shared.ignore_device_changes.store(true, Ordering::Release);
+        default_guard.restore();
+        shared.ignore_device_changes.store(false, Ordering::Release);
+
         if let (Some(en), Some(client)) = (enumerator, notifier_client) {
             unsafe {
                 let _ = en.UnregisterEndpointNotificationCallback(&client);
             }
         }
-        shared.status.write().running = false;
+        {
+            let mut st = shared.status.write();
+            st.running = false;
+            st.virtual_locked = false;
+        }
     }
 
-    /// Track A (VirtualFull): FxSound §3.2 3-client Loopback + Half-Buffer pacing + idle Stop().
+    /// Track A (VirtualFull): FxSound §3.2 Loopback + continuous FIFO pacing + idle Stop().
+    /// Note: Windows default endpoint lock is managed persistently by `run_audio_supervisor`.
     fn run_hub_virtual_loop(
         local_id: u32,
         shared: &Arc<SharedState>,
@@ -555,15 +620,7 @@ mod win_worker {
         virtual_dev: &AudioDeviceInfo,
         real_dev: &AudioDeviceInfo,
     ) -> Result<(), String> {
-        let mut guard = DefaultDeviceGuard::new();
-        shared.ignore_device_changes.store(true, Ordering::Release);
-        guard
-            .takeover(&virtual_dev.id, &real_dev.id)
-            .map_err(|e| e.to_string())?;
-        thread::sleep(Duration::from_millis(80));
-        shared.ignore_device_changes.store(false, Ordering::Release);
-
-        let result = unsafe {
+        unsafe {
             let enumerator: IMMDeviceEnumerator =
                 CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
                     .map_err(|e| format!("enumerator: {e}"))?;
@@ -778,14 +835,7 @@ mod win_worker {
             let _ = cap_client.Stop();
             let _ = out_client.Stop();
             loop_res
-        };
-
-        // Safe restore: suppress hotplug callback before restoring user's original headphone
-        shared.ignore_device_changes.store(true, Ordering::Release);
-        guard.restore();
-        thread::sleep(Duration::from_millis(50));
-        shared.ignore_device_changes.store(false, Ordering::Release);
-        result
+        }
     }
 
     /// Track B (DriverlessFallback): Hardware-clocked Event-Driven WASAPI renderer!
@@ -929,20 +979,26 @@ mod win_worker {
         res
     }
 
-    /// Source Role (PC -> Android): WASAPI Loopback captures PC audio, resamples to 48kHz stereo,
-    /// encodes as PCM16 (5ms Esports) or IMA-ADPCM (10ms Balanced), and streams via TransportNode.
+    /// Source Role (PC -> Android): WASAPI Loopback captures PC audio (from the locked silent
+    /// virtual speaker when available so PC physical speakers emit ZERO sound!), resamples to
+    /// 48kHz stereo, encodes as MTU-safe lossless PCM16/PCM24, and streams via TransportNode.
     fn run_source_loop(
         _local_id: u32,
         shared: &Arc<SharedState>,
         transport: &Arc<TransportNode>,
+        virtual_capture_dev: Option<&AudioDeviceInfo>,
     ) -> Result<(), String> {
         unsafe {
             let enumerator: IMMDeviceEnumerator =
                 CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
                     .map_err(|e| format!("enumerator: {e}"))?;
-            let dev = enumerator
-                .GetDefaultAudioEndpoint(eRender, eMultimedia)
-                .map_err(|e| format!("GetDefaultAudioEndpoint: {e}"))?;
+            let dev = if let Some(vdev) = virtual_capture_dev {
+                open_device_by_id(&enumerator, &vdev.id)?
+            } else {
+                enumerator
+                    .GetDefaultAudioEndpoint(eRender, eMultimedia)
+                    .map_err(|e| format!("GetDefaultAudioEndpoint: {e}"))?
+            };
             let cap_client: IAudioClient = dev
                 .Activate(CLSCTX_ALL, None)
                 .map_err(|e| format!("cap Activate: {e}"))?;

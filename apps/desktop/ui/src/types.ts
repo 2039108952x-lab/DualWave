@@ -67,13 +67,14 @@ export interface AudioDeviceInfo {
   id: string;
   friendly_name: string;
   is_default: boolean;
-  virtual_kind: "dual_wave_virtual" | "vb_cable" | "fx_sound_virtual" | null;
+  virtual_kind: "dual_wave_virtual" | "vb_cable" | "fx_sound_virtual" | "steam_streaming" | null;
 }
 
 export interface WinAudioStatus {
   running: boolean;
   role: DeviceRole;
   track: WinEngineTrack;
+  virtual_locked: boolean;
   virtual_device: AudioDeviceInfo | null;
   target_real_device: AudioDeviceInfo | null;
   fxsound_conflict: boolean;
@@ -129,6 +130,8 @@ export interface AppSnapshot {
   remote_volume: number;
   remote_muted: boolean;
   spectrum: number[];
+  prefer_virtual: boolean;
+  preferred_virtual_device_id: string | null;
   preferences: AppPreferences;
 }
 
@@ -140,6 +143,8 @@ export interface TelemetryTick {
   active_peer: PeerLinkSummary | null;
   fxsound_conflict: boolean;
   track: WinEngineTrack;
+  virtual_locked: boolean;
+  virtual_device_name: string | null;
   mode: DualMode;
   role: DeviceRole;
   dsp_power: boolean;

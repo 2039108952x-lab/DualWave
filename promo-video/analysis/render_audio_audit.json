@@ -1,0 +1,64 @@
+{
+  "audit_date": "2026-12-07",
+  "pipeline": {
+    "remotion_version": "4.0.484",
+    "codec_video": "h264 High 1080x1920 30fps (1211f / 40.37s)",
+    "codec_audio": "aac LC 48000Hz stereo 317kbps",
+    "os": "Windows 11 x64"
+  },
+  "source_truth": {
+    "bgm_file": "public/audio/tonight-hiphop.mp3",
+    "license": "Mixkit Stock Music Free License (Commercial royalty-free, no attribution required)",
+    "SOURCE_BPM": 104.992,
+    "SOURCE_BEAT0": 1.46360,
+    "BEAT_INT": 0.571472,
+    "bar_match_rate": "100.0% (18 bars, mean_abs=3.07ms, max_abs=7.66ms)"
+  },
+  "output_calibration": {
+    "method": "16kHz mono waveform cross-correlation of rendered MP4 vs original BGM in 4 windows (0.6s, 11.2s, 22.0s, 30.0s)",
+    "measured_output_audio_offset_sec": 0.042313,
+    "measured_output_audio_offset_ms": 42.31,
+    "measured_output_audio_offset_frames_30fps": 1.269,
+    "configured_OUTPUT_AUDIO_OFFSET_SEC": 0.042313,
+    "residual_offset_ms": 0.0,
+    "residual_offset_frames": 0.0,
+    "drift_windows_ms": [42.31, 42.31, 42.31, 42.31],
+    "xcorr_peak_r": 0.9757
+  },
+  "masters": {
+    "bgm_master": {
+      "path": "out/dualwave-promo-bgm.mp4",
+      "mean_volume_db": -18.5,
+      "max_volume_db": -0.7,
+      "clipping": false
+    },
+    "nobgm_master": {
+      "path": "out/dualwave-promo-nobgm.mp4",
+      "mean_volume_db": -29.3,
+      "max_volume_db": -2.0,
+      "clipping": false
+    }
+  },
+  "cuts_audit_max_abs_err_frames": 0.484,
+  "cuts_audit": [
+    {"event": "SLAM#1 (B4)", "visual_frame": 114, "err_frames": 0.246, "err_ms": 8.20},
+    {"event": "S1->S2 (B8)", "visual_frame": 182, "err_frames": -0.331, "err_ms": -11.02},
+    {"event": "S2->S3 (B16)", "visual_frame": 319, "err_frames": -0.484, "err_ms": -16.13},
+    {"event": "S3->S4 / SLAM#2 (B24)", "visual_frame": 457, "err_frames": 0.363, "err_ms": 12.09},
+    {"event": "S4->S5 (B34)", "visual_frame": 628, "err_frames": -0.079, "err_ms": -2.63},
+    {"event": "S5->S6 (B46)", "visual_frame": 834, "err_frames": 0.191, "err_ms": 6.38},
+    {"event": "S6->S7 (B56)", "visual_frame": 1005, "err_frames": -0.250, "err_ms": -8.34},
+    {"event": "SLAM#3 (B60)", "visual_frame": 1074, "err_frames": 0.173, "err_ms": 5.77}
+  ],
+  "sfx_peaks_audit_summary": {
+    "total_cues_audited": 20,
+    "max_abs_timing_err_frames": 0.90,
+    "min_peak_margin_db_above_bgm_only_rms": 5.6,
+    "max_peak_margin_db_above_bgm_only_rms": 18.1,
+    "whoosh_cues_10ms_rms_margin_db": {
+      "s5-zoom-whoosh": 1.5,
+      "s6-flock-whoosh": 1.5
+    },
+    "all_20_cues_audible_and_unclipped": true
+  }
+}

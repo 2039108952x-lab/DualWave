@@ -26,8 +26,8 @@ use transport::{
 };
 use crate::prefs::{set_windows_autostart, AppPreferences, CloseAction};
 use win_audio::{
-    enumerate_render_devices, send_media_play_pause_key, AudioDeviceInfo, WinAudioEngine,
-    WinAudioStatus, WinEngineTrack,
+    enumerate_render_devices, install_dualwave_virtual_speaker, send_media_play_pause_key,
+    AudioDeviceInfo, WinAudioEngine, WinAudioStatus, WinEngineTrack,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -79,6 +79,8 @@ pub struct AppSnapshot {
     pub remote_volume: f32,
     pub remote_muted: bool,
     pub spectrum: Vec<f32>,
+    pub prefer_virtual: bool,
+    pub preferred_virtual_device_id: Option<String>,
     pub preferences: AppPreferences,
 }
 
@@ -91,6 +93,8 @@ pub struct TelemetryTick {
     pub active_peer: Option<PeerLinkSummary>,
     pub fxsound_conflict: bool,
     pub track: WinEngineTrack,
+    pub virtual_locked: bool,
+    pub virtual_device_name: Option<String>,
     pub mode: DualMode,
     pub role: DeviceRole,
     pub dsp_power: bool,
@@ -109,6 +113,7 @@ struct PersistedSessionState {
     remote_volume: f32,
     remote_muted: bool,
     prefer_virtual: bool,
+    preferred_virtual_device_id: Option<String>,
     target_real_device_id: Option<String>,
 }
 
@@ -124,6 +129,7 @@ impl Default for PersistedSessionState {
             remote_volume: 1.0,
             remote_muted: false,
             prefer_virtual: true,
+            preferred_virtual_device_id: None,
             target_real_device_id: None,
         }
     }
@@ -139,6 +145,7 @@ struct MutableConfig {
     remote_volume: f32,
     remote_muted: bool,
     prefer_virtual: bool,
+    preferred_virtual_device_id: Option<String>,
     target_real_device_id: Option<String>,
     preferences: AppPreferences,
 }
@@ -257,6 +264,9 @@ impl AppState {
         engine.apply_dsp_settings(&initial_dsp);
         engine.set_latency_tier(session.latency_tier);
         engine.set_prefer_virtual(session.prefer_virtual);
+        if let Some(ref v_id) = session.preferred_virtual_device_id {
+            engine.set_preferred_virtual_device(Some(v_id.clone()));
+        }
         if let Some(ref dev_id) = session.target_real_device_id {
             engine.set_target_real_device(Some(dev_id.clone()));
         }
@@ -285,6 +295,7 @@ impl AppState {
                 remote_volume: remote_vol,
                 remote_muted: session.remote_muted,
                 prefer_virtual: session.prefer_virtual,
+                preferred_virtual_device_id: session.preferred_virtual_device_id,
                 target_real_device_id: session.target_real_device_id,
                 preferences,
             }),
@@ -325,6 +336,7 @@ impl AppState {
             remote_volume: cfg.remote_volume,
             remote_muted: cfg.remote_muted,
             prefer_virtual: cfg.prefer_virtual,
+            preferred_virtual_device_id: cfg.preferred_virtual_device_id.clone(),
             target_real_device_id: cfg.target_real_device_id.clone(),
         };
         drop(cfg);
@@ -469,6 +481,8 @@ impl AppState {
             remote_volume: cfg.remote_volume,
             remote_muted: cfg.remote_muted,
             spectrum: bands.to_vec(),
+            prefer_virtual: cfg.prefer_virtual,
+            preferred_virtual_device_id: cfg.preferred_virtual_device_id.clone(),
             preferences: cfg.preferences.clone(),
         }
     }
@@ -495,6 +509,8 @@ impl AppState {
             active_peer,
             fxsound_conflict: st.fxsound_conflict,
             track: st.track,
+            virtual_locked: st.virtual_locked,
+            virtual_device_name: st.virtual_device.map(|d| d.friendly_name),
             mode,
             role: st.role,
             dsp_power,
@@ -706,7 +722,43 @@ impl AppState {
         self.cfg.write().prefer_virtual = prefer;
         self.engine.lock().set_prefer_virtual(prefer);
         self.persist_session_state();
+        std::thread::sleep(std::time::Duration::from_millis(140));
         self.snapshot()
+    }
+
+    pub fn set_preferred_virtual_device(&self, device_id: Option<String>) -> AppSnapshot {
+        let clean = device_id.filter(|s| !s.trim().is_empty());
+        self.cfg.write().preferred_virtual_device_id = clean.clone();
+        self.engine.lock().set_preferred_virtual_device(clean);
+        self.persist_session_state();
+        std::thread::sleep(std::time::Duration::from_millis(140));
+        self.snapshot()
+    }
+
+    pub fn rescan_audio_devices(&self) -> AppSnapshot {
+        self.engine.lock().trigger_rescan();
+        std::thread::sleep(std::time::Duration::from_millis(140));
+        self.snapshot()
+    }
+
+    pub fn install_virtual_speaker(&self) -> Result<(String, AppSnapshot), String> {
+        let msg = install_dualwave_virtual_speaker().map_err(|e| e.to_string())?;
+        // Automatically enable virtual speaker lock and clear explicit override so the new
+        // dedicated DualWave / VB-Cable virtual speaker wins priority immediately!
+        {
+            let mut c = self.cfg.write();
+            c.prefer_virtual = true;
+            c.preferred_virtual_device_id = None;
+        }
+        {
+            let eng = self.engine.lock();
+            eng.set_prefer_virtual(true);
+            eng.set_preferred_virtual_device(None);
+            eng.trigger_rescan();
+        }
+        self.persist_session_state();
+        std::thread::sleep(std::time::Duration::from_millis(260));
+        Ok((msg, self.snapshot()))
     }
 
     pub fn set_latency_tier(&self, tier: LatencyTier) -> AppSnapshot {

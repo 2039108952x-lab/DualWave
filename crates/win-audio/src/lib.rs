@@ -8,9 +8,10 @@ pub mod resampler;
 pub mod session_control;
 
 pub use device_manager::{
-    classify_virtual_device, enumerate_render_devices, is_fxsound_process_running,
-    pick_best_virtual_device, pick_default_real_device, set_default_playback_device,
-    AudioDeviceInfo, DefaultDeviceGuard, DeviceError, VirtualDeviceKind,
+    classify_virtual_device, enumerate_render_devices, install_dualwave_virtual_speaker,
+    is_fxsound_process_running, pick_best_virtual_device, pick_best_virtual_device_with_pref,
+    pick_default_real_device, set_default_playback_device, AudioDeviceInfo, DefaultDeviceGuard,
+    DeviceError, VirtualDeviceKind,
 };
 pub use engine::{WinAudioEngine, WinAudioStatus, WinEngineTrack, INTERNAL_SAMPLE_RATE};
 pub use media_control::send_media_play_pause_key;
@@ -31,7 +32,39 @@ mod tests {
             classify_virtual_device("CABLE Input (VB-Audio Virtual Cable)"),
             Some(VirtualDeviceKind::VbCable)
         );
+        assert_eq!(
+            classify_virtual_device("DualWave 虚拟扬声器 (VB-Audio Virtual Cable)"),
+            Some(VirtualDeviceKind::DualWaveVirtual)
+        );
+        assert_eq!(
+            classify_virtual_device("扬声器 (Steam Streaming Speakers)"),
+            Some(VirtualDeviceKind::SteamStreaming)
+        );
         assert_eq!(classify_virtual_device("Realtek(R) Audio"), None);
+
+        // Priority ordering: DualWaveVirtual > VbCable > SteamStreaming
+        let devs = vec![
+            AudioDeviceInfo {
+                id: "steam".into(),
+                friendly_name: "扬声器 (Steam Streaming Speakers)".into(),
+                is_default: false,
+                virtual_kind: Some(VirtualDeviceKind::SteamStreaming),
+            },
+            AudioDeviceInfo {
+                id: "real".into(),
+                friendly_name: "XG27UCGR (NVIDIA High Definition Audio)".into(),
+                is_default: true,
+                virtual_kind: None,
+            },
+        ];
+        assert_eq!(
+            pick_best_virtual_device(&devs).map(|d| d.id),
+            Some("steam".to_string())
+        );
+        assert_eq!(
+            pick_default_real_device(&devs).map(|d| d.id),
+            Some("real".to_string())
+        );
 
         // 6ch -> 2ch takes FL, FR per FxSound §3.3
         let ch6 = vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6];
