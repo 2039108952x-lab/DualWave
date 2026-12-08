@@ -1,0 +1,2 @@
+# Signed driver packages must stay byte-exact (catalog hashes cover raw INF bytes incl. CRLF).
+crates/win-audio/driver/** binary

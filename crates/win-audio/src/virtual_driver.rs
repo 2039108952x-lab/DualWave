@@ -88,6 +88,14 @@ mod win_driver {
     }
 
     fn resolve_driver_stage_dir() -> PathBuf {
+        // Prefer a per-user cache dir so a standalone `.exe` dropped in Downloads / Desktop never
+        // spawns a stray `driver` folder next to itself.
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            let dir = PathBuf::from(local).join("DualWave").join("driver");
+            if fs::create_dir_all(&dir).is_ok() {
+                return dir;
+            }
+        }
         if let Some(dir) = std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(|d| d.join("driver")))
@@ -96,12 +104,25 @@ mod win_driver {
                 return dir;
             }
         }
-        let base = std::env::var("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| std::env::temp_dir());
-        let dir = base.join("DualWave").join("driver");
+        let dir = std::env::temp_dir().join("DualWave").join("driver");
         let _ = fs::create_dir_all(&dir);
         dir
+    }
+
+    /// The Microsoft catalog (`.cat`) stores the hash of `fxvad.inf` with CRLF line endings.
+    /// Any LF-only copy (e.g. after a git `autocrlf` normalisation) fails SetupAPI verification
+    /// with `0xE000024B` (ERROR_FILE_HASH_NOT_IN_CATALOG), so always stage a CRLF-exact INF.
+    pub(super) fn normalize_inf_crlf(raw: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(raw.len() + raw.len() / 32);
+        let mut prev = 0u8;
+        for &b in raw {
+            if b == b'\n' && prev != b'\r' {
+                out.push(b'\r');
+            }
+            out.push(b);
+            prev = b;
+        }
+        out
     }
 
     fn extract_embedded_driver_files(dir: &Path) -> Result<PathBuf, DeviceError> {
@@ -111,7 +132,7 @@ mod win_driver {
         let sys_path = dir.join("fxvad.sys");
         let cat_path = dir.join("fxvadNTAMD64.cat");
 
-        fs::write(&inf_path, FXVAD_INF)
+        fs::write(&inf_path, normalize_inf_crlf(FXVAD_INF))
             .map_err(|e| DeviceError::Win32(format!("写入 fxvad.inf 失败: {e}")))?;
         fs::write(&sys_path, FXVAD_SYS)
             .map_err(|e| DeviceError::Win32(format!("写入 fxvad.sys 失败: {e}")))?;
@@ -202,9 +223,25 @@ mod win_driver {
             Ok(reboot.as_bool())
         } else {
             Err(DeviceError::Win32(format!(
-                "UpdateDriverForPlugAndPlayDevicesW 失败 (Win32 error {:?})",
-                err
+                "UpdateDriverForPlugAndPlayDevicesW 失败 (0x{:08X}): {}",
+                err.0,
+                describe_setupapi_error(err.0)
             )))
+        }
+    }
+
+    /// Human readable explanation for the most common SetupAPI / PnP install failures.
+    pub(super) fn describe_setupapi_error(code: u32) -> &'static str {
+        match code {
+            0xE000_024B => "驱动文件校验与微软签名目录不一致（文件被改动或换行符被转换），请重新下载最新版",
+            0xE000_0243 | 0xE000_0242 | 0xE000_0241 => "系统未信任驱动发布者，请在管理员授权弹窗中点「是」后重试",
+            0xE000_0247 => "写入系统驱动库失败，请以管理员身份运行后重试",
+            0xE000_0248 | 0xE000_0249 => "驱动安装被系统策略或安全软件拦截，请暂时放行后重试",
+            0xE000_022D | 0xE000_022E => "该驱动不适用于当前 Windows 版本",
+            0x0000_0005 => "权限不足，请以管理员身份运行",
+            0x0000_0002 | 0x0000_0003 => "找不到驱动文件，请检查杀毒软件是否误删了 %LOCALAPPDATA%\\DualWave\\driver",
+            0x0000_04C7 => "用户取消了管理员授权",
+            _ => "请重启软件后重试，或在设置里点「安装 / 修复」",
         }
     }
 
@@ -491,6 +528,128 @@ pub use win_driver::{
     install_embedded_virtual_speaker_elevated, invoke_self_elevated_driver_action,
     uninstall_embedded_virtual_speaker_elevated,
 };
+
+#[cfg(all(test, windows, target_arch = "x86_64"))]
+mod tests {
+    use super::win_driver::{describe_setupapi_error, normalize_inf_crlf};
+    use super::*;
+
+    #[test]
+    fn staged_inf_is_always_crlf_exact_for_microsoft_catalog() {
+        // Embedded INF must already be CRLF (catalog hash covers raw bytes incl. line endings).
+        assert!(
+            FXVAD_INF.windows(2).any(|w| w == b"\r\n"),
+            "embedded fxvad.inf lost its CRLF line endings"
+        );
+        let bare_lf = FXVAD_INF
+            .iter()
+            .enumerate()
+            .filter(|(i, &b)| b == b'\n' && (*i == 0 || FXVAD_INF[*i - 1] != b'\r'))
+            .count();
+        assert_eq!(bare_lf, 0, "embedded fxvad.inf contains bare LF");
+
+        // Normalisation is idempotent and repairs LF-only copies byte-for-byte.
+        let lf_only: Vec<u8> = FXVAD_INF
+            .iter()
+            .copied()
+            .filter(|&b| b != b'\r')
+            .collect();
+        assert_ne!(lf_only.len(), FXVAD_INF.len());
+        assert_eq!(normalize_inf_crlf(&lf_only), FXVAD_INF);
+        assert_eq!(normalize_inf_crlf(FXVAD_INF), FXVAD_INF);
+    }
+
+    #[test]
+    fn catalog_contains_crlf_inf_hash() {
+        use std::collections::HashSet;
+        // SHA-256 of fxvad.inf (CRLF) must appear verbatim inside the signed catalog.
+        let cat_hex: String = FXVAD_CAT.iter().map(|b| format!("{b:02X}")).collect();
+        let digest = sha256(&normalize_inf_crlf(FXVAD_INF));
+        let hex: String = digest.iter().map(|b| format!("{b:02X}")).collect();
+        assert!(cat_hex.contains(&hex), "catalog does not contain INF SHA-256");
+        let _: HashSet<u8> = HashSet::new();
+    }
+
+    #[test]
+    fn friendly_error_for_file_hash_not_in_catalog() {
+        assert!(describe_setupapi_error(0xE000_024B).contains("签名目录"));
+    }
+
+    // Minimal dependency-free SHA-256 for the catalog regression test above.
+    fn sha256(data: &[u8]) -> [u8; 32] {
+        const K: [u32; 64] = [
+            0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+            0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+            0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+            0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+            0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+            0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+            0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+            0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+            0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+            0xc67178f2,
+        ];
+        let mut h: [u32; 8] = [
+            0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+            0x5be0cd19,
+        ];
+        let mut msg = data.to_vec();
+        let bit_len = (data.len() as u64) * 8;
+        msg.push(0x80);
+        while msg.len() % 64 != 56 {
+            msg.push(0);
+        }
+        msg.extend_from_slice(&bit_len.to_be_bytes());
+        for chunk in msg.chunks(64) {
+            let mut w = [0u32; 64];
+            for i in 0..16 {
+                w[i] = u32::from_be_bytes([
+                    chunk[i * 4],
+                    chunk[i * 4 + 1],
+                    chunk[i * 4 + 2],
+                    chunk[i * 4 + 3],
+                ]);
+            }
+            for i in 16..64 {
+                let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+                let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+                w[i] = w[i - 16]
+                    .wrapping_add(s0)
+                    .wrapping_add(w[i - 7])
+                    .wrapping_add(s1);
+            }
+            let mut v = h;
+            for i in 0..64 {
+                let s1 = v[4].rotate_right(6) ^ v[4].rotate_right(11) ^ v[4].rotate_right(25);
+                let ch = (v[4] & v[5]) ^ (!v[4] & v[6]);
+                let t1 = v[7]
+                    .wrapping_add(s1)
+                    .wrapping_add(ch)
+                    .wrapping_add(K[i])
+                    .wrapping_add(w[i]);
+                let s0 = v[0].rotate_right(2) ^ v[0].rotate_right(13) ^ v[0].rotate_right(22);
+                let maj = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]);
+                let t2 = s0.wrapping_add(maj);
+                v[7] = v[6];
+                v[6] = v[5];
+                v[5] = v[4];
+                v[4] = v[3].wrapping_add(t1);
+                v[3] = v[2];
+                v[2] = v[1];
+                v[1] = v[0];
+                v[0] = t1.wrapping_add(t2);
+            }
+            for i in 0..8 {
+                h[i] = h[i].wrapping_add(v[i]);
+            }
+        }
+        let mut out = [0u8; 32];
+        for (i, word) in h.iter().enumerate() {
+            out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+        }
+        out
+    }
+}
 
 #[cfg(not(all(windows, target_arch = "x86_64")))]
 pub fn install_embedded_virtual_speaker_elevated() -> Result<String, DeviceError> {
