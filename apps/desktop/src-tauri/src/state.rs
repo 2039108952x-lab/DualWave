@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use audio_mixer::ArbiterConfig;
@@ -100,6 +101,10 @@ pub struct TelemetryTick {
     pub role: DeviceRole,
     pub dsp_power: bool,
     pub latency_tier: LatencyTier,
+    pub state_rev: u64,
+    pub remote_sync_rev: u64,
+    pub last_sync_kind: Option<String>,
+    pub last_sync_note: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -149,6 +154,8 @@ struct MutableConfig {
     preferred_virtual_device_id: Option<String>,
     target_real_device_id: Option<String>,
     preferences: AppPreferences,
+    last_sync_kind: Option<String>,
+    last_sync_note: Option<String>,
 }
 
 pub struct AppState {
@@ -160,6 +167,8 @@ pub struct AppState {
     engine: Arc<Mutex<WinAudioEngine>>,
     spectrum: SpectrumSnapshot,
     cfg: RwLock<MutableConfig>,
+    state_rev: AtomicU64,
+    remote_sync_rev: AtomicU64,
 }
 
 fn resolve_data_dir() -> PathBuf {
@@ -299,7 +308,11 @@ impl AppState {
                 preferred_virtual_device_id: session.preferred_virtual_device_id,
                 target_real_device_id: session.target_real_device_id,
                 preferences,
+                last_sync_kind: None,
+                last_sync_note: None,
             }),
+            state_rev: AtomicU64::new(1),
+            remote_sync_rev: AtomicU64::new(0),
         });
 
         // Wire incoming control messages from Android peer
@@ -309,6 +322,15 @@ impl AppState {
                 return;
             };
             st.handle_remote_control(peer_id, msg);
+        }));
+
+        // PC is the authoritative baseline on connect / reconnect: push full StateSync immediately.
+        let conn_weak = Arc::downgrade(&state);
+        transport.set_on_connected(Arc::new(move |info| {
+            let Some(st) = conn_weak.upgrade() else {
+                return;
+            };
+            st.push_full_state_sync(info.peer_device_id);
         }));
 
         Ok(state)
@@ -346,6 +368,63 @@ impl AppState {
         }
     }
 
+    fn bump_local_rev(&self) -> u64 {
+        self.state_rev.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    fn record_remote_sync(&self, kind: &str, note: Option<String>) {
+        {
+            let mut cfg = self.cfg.write();
+            cfg.last_sync_kind = Some(kind.to_string());
+            cfg.last_sync_note = note;
+        }
+        self.state_rev.fetch_add(1, Ordering::AcqRel);
+        self.remote_sync_rev.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub fn push_full_state_sync(&self, peer_device_id: u32) {
+        let (role, latency_tier) = {
+            let eng = self.engine.lock();
+            let st = eng.status();
+            (st.role, st.latency_tier)
+        };
+        let (arbiter, pc_volume, pc_muted, remote_volume, remote_muted) = {
+            let cfg = self.cfg.read();
+            (
+                cfg.arbiter.clone(),
+                cfg.pc_volume,
+                cfg.pc_muted,
+                cfg.remote_volume,
+                cfg.remote_muted,
+            )
+        };
+        // Ensure persisted mobile channel gain/mute is also applied to PC's live mixer now that peer_id is known.
+        self.engine
+            .lock()
+            .set_channel_volume(peer_device_id, remote_volume, remote_muted);
+
+        let revision = self.bump_local_rev();
+        let hub_device_id = match role {
+            DeviceRole::Hub => self.identity.device_id,
+            DeviceRole::Source => peer_device_id,
+        };
+        let _ = self.transport.send_control(&ControlMessage::StateSync {
+            revision,
+            hub_device_id,
+            mode: arbiter.mode,
+            arbitration: arbiter.policy,
+            debounce_ms: arbiter.debounce_ms,
+            release_ms: arbiter.release_ms,
+            auto_pause_displaced: arbiter.auto_pause_displaced,
+            ducking: arbiter.ducking,
+            latency_tier,
+            pc_volume,
+            pc_muted,
+            remote_volume,
+            remote_muted,
+        });
+    }
+
     fn handle_remote_control(&self, _peer_id: u32, msg: ControlMessage) {
         match msg {
             ControlMessage::RemoteMediaControl {
@@ -365,6 +444,11 @@ impl AppState {
                     DeviceRole::Source
                 };
                 self.engine.lock().set_role(new_role);
+                let note = match new_role {
+                    DeviceRole::Hub => "已同步手机端：耳机连电脑（PC 做中枢）",
+                    DeviceRole::Source => "已同步手机端：耳机连手机（PC 发往安卓）",
+                };
+                self.record_remote_sync("role", Some(note.to_string()));
             }
             ControlMessage::ModeUpdate {
                 mode,
@@ -374,26 +458,124 @@ impl AppState {
                 auto_pause_displaced,
                 ducking,
             } => {
-                let mut cfg = self.cfg.write();
-                cfg.arbiter.mode = mode;
-                cfg.arbiter.policy = arbitration;
-                cfg.arbiter.debounce_ms = debounce_ms;
-                cfg.arbiter.release_ms = release_ms;
-                cfg.arbiter.auto_pause_displaced = auto_pause_displaced;
-                cfg.arbiter.ducking = ducking;
-                let cloned = cfg.arbiter.clone();
-                drop(cfg);
+                let (cloned, mode_changed) = {
+                    let mut cfg = self.cfg.write();
+                    let changed = cfg.arbiter.mode != mode;
+                    cfg.arbiter.mode = mode;
+                    cfg.arbiter.policy = arbitration;
+                    cfg.arbiter.debounce_ms = debounce_ms;
+                    cfg.arbiter.release_ms = release_ms;
+                    cfg.arbiter.auto_pause_displaced = auto_pause_displaced;
+                    cfg.arbiter.ducking = ducking;
+                    (cfg.arbiter.clone(), changed)
+                };
                 self.engine.lock().set_arbiter_config(cloned);
+                let note = if mode_changed {
+                    match mode {
+                        DualMode::Exclusive => Some("已同步手机端：模式一（独占）".to_string()),
+                        DualMode::SimultaneousMix => Some("已同步手机端：模式二（双设备同播）".to_string()),
+                    }
+                } else {
+                    Some("已同步手机端：双模仲裁参数".to_string())
+                };
+                self.record_remote_sync("mode", note);
+                self.persist_session_state();
             }
             ControlMessage::LatencyTierUpdate { tier } => {
                 self.engine.lock().set_latency_tier(tier);
+                let note = match tier {
+                    LatencyTier::EsportsLowLatency => "已同步手机端：电竞 5ms 无损",
+                    LatencyTier::Balanced => "已同步手机端：均衡无损",
+                    LatencyTier::HiFi => "已同步手机端：母带 24-bit 无损",
+                };
+                self.record_remote_sync("tier", Some(note.to_string()));
+                self.persist_session_state();
             }
             ControlMessage::ChannelVolume {
                 device_id,
                 gain,
                 muted,
             } => {
-                self.engine.lock().set_channel_volume(device_id, gain, muted);
+                let clamped = gain.clamp(0.0, 1.5);
+                let mute_note = {
+                    let mut cfg = self.cfg.write();
+                    if device_id == self.identity.device_id {
+                        let toggled = cfg.pc_muted != muted;
+                        cfg.pc_volume = clamped;
+                        cfg.pc_muted = muted;
+                        if toggled {
+                            Some(if muted {
+                                "已同步手机端：PC 通道静音".to_string()
+                            } else {
+                                "已同步手机端：PC 取消静音".to_string()
+                            })
+                        } else {
+                            None
+                        }
+                    } else {
+                        let toggled = cfg.remote_muted != muted;
+                        cfg.remote_volume = clamped;
+                        cfg.remote_muted = muted;
+                        if toggled {
+                            Some(if muted {
+                                "已同步手机端：手机通道静音".to_string()
+                            } else {
+                                "已同步手机端：手机取消静音".to_string()
+                            })
+                        } else {
+                            None
+                        }
+                    }
+                };
+                self.engine.lock().set_channel_volume(device_id, clamped, muted);
+                self.record_remote_sync("volume", mute_note);
+            }
+            ControlMessage::StateSync {
+                hub_device_id,
+                mode,
+                arbitration,
+                debounce_ms,
+                release_ms,
+                auto_pause_displaced,
+                ducking,
+                latency_tier,
+                pc_volume,
+                pc_muted,
+                remote_volume,
+                remote_muted,
+                ..
+            } => {
+                let new_role = if hub_device_id == self.identity.device_id {
+                    DeviceRole::Hub
+                } else {
+                    DeviceRole::Source
+                };
+                let pc_v = pc_volume.clamp(0.0, 1.5);
+                let rem_v = remote_volume.clamp(0.0, 1.5);
+                let cloned = {
+                    let mut cfg = self.cfg.write();
+                    cfg.arbiter.mode = mode;
+                    cfg.arbiter.policy = arbitration;
+                    cfg.arbiter.debounce_ms = debounce_ms;
+                    cfg.arbiter.release_ms = release_ms;
+                    cfg.arbiter.auto_pause_displaced = auto_pause_displaced;
+                    cfg.arbiter.ducking = ducking;
+                    cfg.pc_volume = pc_v;
+                    cfg.pc_muted = pc_muted;
+                    cfg.remote_volume = rem_v;
+                    cfg.remote_muted = remote_muted;
+                    cfg.arbiter.clone()
+                };
+                {
+                    let mut eng = self.engine.lock();
+                    eng.set_role(new_role);
+                    eng.set_arbiter_config(cloned);
+                    eng.set_latency_tier(latency_tier);
+                    eng.set_channel_volume(self.identity.device_id, pc_v, pc_muted);
+                    eng.set_channel_volume(_peer_id, rem_v, remote_muted);
+                }
+                self.record_remote_sync("initial", Some("已同步对端完整配置".to_string()));
+                self.persist_session_state();
             }
             ControlMessage::Ping { ts_us } => {
                 let _ = self
@@ -493,7 +675,14 @@ impl AppState {
             let eng = self.engine.lock();
             (eng.status(), eng.dsp_settings().power)
         };
-        let mode = self.cfg.read().arbiter.mode;
+        let (mode, last_sync_kind, last_sync_note) = {
+            let cfg = self.cfg.read();
+            (
+                cfg.arbiter.mode,
+                cfg.last_sync_kind.clone(),
+                cfg.last_sync_note.clone(),
+            )
+        };
         let mut bands = [0.0_f32; 10];
         self.spectrum.load(&mut bands);
         let active_peer = self.transport.active_peer_info().map(|p| PeerLinkSummary {
@@ -516,6 +705,10 @@ impl AppState {
             role: st.role,
             dsp_power,
             latency_tier: st.latency_tier,
+            state_rev: self.state_rev.load(Ordering::Acquire),
+            remote_sync_rev: self.remote_sync_rev.load(Ordering::Acquire),
+            last_sync_kind,
+            last_sync_note,
         }
     }
 
@@ -523,6 +716,7 @@ impl AppState {
         let mut s = self.engine.lock().dsp_settings();
         s.power = power;
         self.engine.lock().apply_dsp_settings(&s);
+        self.bump_local_rev();
         self.persist_session_state();
         self.snapshot()
     }
@@ -531,11 +725,13 @@ impl AppState {
         let mut s = self.engine.lock().dsp_settings();
         s.power = !s.power;
         self.engine.lock().apply_dsp_settings(&s);
+        self.bump_local_rev();
         self.persist_session_state();
     }
 
     pub fn set_role(&self, role: DeviceRole) -> AppSnapshot {
         self.engine.lock().set_role(role);
+        self.bump_local_rev();
         if let Some(peer) = self.transport.active_peer_info() {
             let proposed_hub_id = match role {
                 DeviceRole::Hub => self.identity.device_id,
@@ -563,6 +759,7 @@ impl AppState {
     pub fn apply_arbiter_config_live(&self, config: ArbiterConfig) {
         self.cfg.write().arbiter = config.clone();
         self.engine.lock().set_arbiter_config(config.clone());
+        self.bump_local_rev();
         let _ = self.transport.send_control(&ControlMessage::ModeUpdate {
             mode: config.mode,
             arbitration: config.policy,
@@ -596,7 +793,13 @@ impl AppState {
         };
         if let Some(dev_id) = target_id {
             self.engine.lock().set_channel_volume(dev_id, clamped, muted);
+            let _ = self.transport.send_control(&ControlMessage::ChannelVolume {
+                device_id: dev_id,
+                gain: clamped,
+                muted,
+            });
         }
+        self.bump_local_rev();
     }
 
     pub fn set_channel_volume(&self, is_local: bool, gain: f32, muted: bool) -> AppSnapshot {
@@ -828,6 +1031,7 @@ impl AppState {
 
     pub fn set_latency_tier(&self, tier: LatencyTier) -> AppSnapshot {
         self.engine.lock().set_latency_tier(tier);
+        self.bump_local_rev();
         let _ = self
             .transport
             .send_control(&ControlMessage::LatencyTierUpdate { tier });
@@ -848,10 +1052,7 @@ impl AppState {
         self.transport
             .connect_and_pair(addr, pubkey_hex, pin, TransportKind::LanWifi)
             .map_err(|e| e.to_string())?;
-        let tier = self.engine.lock().status().latency_tier;
-        let _ = self
-            .transport
-            .send_control(&ControlMessage::LatencyTierUpdate { tier });
+        // Full StateSync is pushed automatically by transport's `on_connected` callback.
         Ok(self.snapshot())
     }
 

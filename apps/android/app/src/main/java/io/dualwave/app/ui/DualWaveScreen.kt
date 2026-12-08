@@ -1,6 +1,10 @@
 package io.dualwave.app.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -54,6 +58,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -95,6 +100,7 @@ import io.dualwave.app.model.DspSettingsDto
 import io.dualwave.app.model.PairingUriParser
 import io.dualwave.app.shizuku.ShizukuStatus
 import io.dualwave.app.ui.theme.LocalDualWavePalette
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -138,11 +144,35 @@ fun DualWaveScreen(
     val lastError by repo.lastError.collectAsState()
     val prefs by repo.preferences.collectAsState()
     val batteryWhitelisted by repo.batteryWhitelisted.collectAsState()
+    val syncNotice by repo.syncNotice.collectAsState()
+    val syncFlashEvent by repo.syncFlashEvent.collectAsState()
 
     var numericEdit by remember { mutableStateOf<NumericEditRequest?>(null) }
+    var roleCardFlash by remember { mutableStateOf(false) }
+    var modeCardFlash by remember { mutableStateOf(false) }
 
-    val peerName = tele.connectedPeerName ?: snap.connectedPeerName
-    val transport = tele.transportKind ?: snap.transportKind
+    LaunchedEffect(syncNotice) {
+        if (syncNotice != null) {
+            delay(2400L)
+            repo.clearSyncNotice()
+        }
+    }
+
+    LaunchedEffect(syncFlashEvent.first) {
+        val (rev, kind) = syncFlashEvent
+        if (rev > 0L) {
+            val flashRole = kind == "initial" || kind == "role" || kind == "tier"
+            val flashMode = kind == "initial" || kind == "mode" || kind == "volume"
+            roleCardFlash = flashRole
+            modeCardFlash = flashMode
+            delay(880L)
+            roleCardFlash = false
+            modeCardFlash = false
+        }
+    }
+
+    val peerName = if (tele.stateRev > 0L) tele.connectedPeerName else (tele.connectedPeerName ?: snap.connectedPeerName)
+    val transport = if (tele.stateRev > 0L) tele.transportKind else (tele.transportKind ?: snap.transportKind)
     val spectrum = if (tele.spectrum.size == 10) tele.spectrum else snap.spectrum
     val localRms = tele.localRmsDb
     val remoteRms = tele.remoteRmsDb
@@ -397,6 +427,8 @@ fun DualWaveScreen(
                             remoteRms = remoteRms,
                             captureActive = captureActive,
                             headphoneName = headphone?.name,
+                            roleCardFlash = roleCardFlash,
+                            modeCardFlash = modeCardFlash,
                             onOpenQrScanner = onOpenQrScanner,
                             onRequestMediaProjection = onRequestMediaProjection,
                             onRequestNumericEdit = { numericEdit = it },
@@ -470,6 +502,42 @@ fun DualWaveScreen(
                         )
                     }
                 }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = syncNotice != null,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(220)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = if (isTablet) 16.dp else 72.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(palette.bg1.copy(alpha = 0.96f))
+                    .border(1.dp, palette.accentLive.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+                    .clickable { repo.clearSyncNotice() }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(palette.accentLive),
+                )
+                Text(
+                    text = syncNotice.orEmpty(),
+                    color = palette.accentLive,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -551,6 +619,8 @@ private fun DualModeTab(
     remoteRms: Float,
     captureActive: Boolean,
     headphoneName: String?,
+    roleCardFlash: Boolean = false,
+    modeCardFlash: Boolean = false,
     onOpenQrScanner: () -> Unit,
     onRequestMediaProjection: () -> Unit,
     onRequestNumericEdit: (NumericEditRequest) -> Unit,
@@ -687,14 +757,18 @@ private fun DualModeTab(
             }
 
             // 2. Role & MTU-Safe Lossless Tier Card
-            AcousticCard {
+            AcousticCard(highlight = roleCardFlash) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("耳机位置与无损档位", fontSize = 12.sp, color = palette.textSecondary, fontWeight = FontWeight.Bold)
-                    Text("48kHz 免分片", fontSize = 11.sp, color = palette.accentLink, fontFamily = FontFamily.Monospace)
+                    if (isConnected) {
+                        SyncStatusPill(text = "已同步 · 48kHz")
+                    } else {
+                        Text("48kHz 免分片", fontSize = 11.sp, color = palette.accentLink, fontFamily = FontFamily.Monospace)
+                    }
                 }
 
                 SegmentedSwitch(
@@ -720,13 +794,21 @@ private fun DualModeTab(
         },
         right = {
             // 3. Dual-Mode + Dual-Channel Live Mixer Card
-            AcousticCard {
+            AcousticCard(highlight = modeCardFlash) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("双模切换与双通道音量", fontSize = 12.sp, color = palette.textSecondary, fontWeight = FontWeight.Bold)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text("双模切换与双通道音量", fontSize = 12.sp, color = palette.textSecondary, fontWeight = FontWeight.Bold)
+                        if (peerName != null) {
+                            SyncStatusPill(text = "已同步")
+                        }
+                    }
                     Text("点数字可直接键入", fontSize = 10.5.sp, color = palette.textSecondary.copy(alpha = 0.72f))
                 }
 
@@ -2274,14 +2356,50 @@ private fun EffectSlider(
 }
 
 @Composable
-private fun AcousticCard(content: @Composable ColumnScope.() -> Unit) {
+private fun SyncStatusPill(text: String) {
     val palette = LocalDualWavePalette.current
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(palette.accentLive.copy(alpha = 0.14f))
+            .border(1.dp, palette.accentLive.copy(alpha = 0.44f), RoundedCornerShape(999.dp))
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(5.dp)
+                .clip(CircleShape)
+                .background(palette.accentLive),
+        )
+        Text(
+            text = text,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = palette.accentLive,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun AcousticCard(
+    highlight: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val palette = LocalDualWavePalette.current
+    val borderColor by animateColorAsState(
+        targetValue = if (highlight) palette.accentLive else palette.border,
+        animationSpec = tween(durationMillis = 260),
+        label = "acoustic_card_border",
+    )
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(palette.bg1)
-            .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+            .border(if (highlight) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(16.dp))
             .padding(13.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         content = content,

@@ -150,4 +150,8 @@ export interface TelemetryTick {
   role: DeviceRole;
   dsp_power: boolean;
   latency_tier: LatencyTier;
+  state_rev: number;
+  remote_sync_rev: number;
+  last_sync_kind: string | null;
+  last_sync_note: string | null;
 }

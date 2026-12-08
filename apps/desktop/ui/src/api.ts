@@ -149,6 +149,10 @@ export const api = {
         role: mockState.audio_status.role,
         dsp_power: mockState.dsp.power,
         latency_tier: mockState.audio_status.latency_tier,
+        state_rev: 1,
+        remote_sync_rev: 0,
+        last_sync_kind: null,
+        last_sync_note: null,
       };
     }
     return invoke<TelemetryTick>("get_telemetry");

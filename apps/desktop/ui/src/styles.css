@@ -263,6 +263,49 @@ input:focus-visible {
   flex-direction: column;
   gap: 9px;
   min-width: 0;
+  transition: border-color 260ms ease, box-shadow 260ms ease;
+}
+
+.card.sync-flash {
+  border-color: var(--accent-live);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-live) 24%, transparent);
+}
+
+.card-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1.5px 6.5px;
+  border-radius: 999px;
+  white-space: nowrap;
+  line-height: 1.35;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+  color: var(--text-muted);
+  transition: background-color 200ms ease, border-color 200ms ease, color 200ms ease;
+}
+
+.sync-pill.synced {
+  border-color: color-mix(in srgb, var(--accent-live) 48%, var(--border));
+  background: color-mix(in srgb, var(--accent-live) 13%, var(--bg-1));
+  color: var(--accent-live);
+}
+
+.sync-pill .sync-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
 }
 
 .card-header {

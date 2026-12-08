@@ -14,8 +14,8 @@ android {
         applicationId = "io.dualwave.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 120
-        versionName = "1.2.0"
+        versionCode = 121
+        versionName = "1.2.1"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

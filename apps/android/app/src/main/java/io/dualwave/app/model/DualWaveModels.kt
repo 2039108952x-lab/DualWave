@@ -94,6 +94,13 @@ data class MobileTelemetryDto(
     val spectrum: List<Float> = List(10) { 0f },
     @SerialName("connected_peer_name") val connectedPeerName: String? = null,
     @SerialName("transport_kind") val transportKind: String? = null,
+    val role: String = "source",
+    val mode: String = "exclusive",
+    @SerialName("latency_tier") val latencyTier: String = "balanced",
+    @SerialName("state_rev") val stateRev: Long = 0L,
+    @SerialName("remote_sync_rev") val remoteSyncRev: Long = 0L,
+    @SerialName("last_sync_kind") val lastSyncKind: String? = null,
+    @SerialName("last_sync_note") val lastSyncNote: String? = null,
 )
 
 data class ParsedPairingUri(

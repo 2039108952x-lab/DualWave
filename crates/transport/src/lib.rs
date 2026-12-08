@@ -7,8 +7,8 @@ pub mod usb_adb;
 
 pub use discovery::{detect_local_lan_ipv4, DiscoveredPeer, DiscoveryService, DISCOVERY_PORT};
 pub use session::{
-    AudioCallback, ControlCallback, PeerLinkInfo, ReceivedAudioFrame, TransportError,
-    TransportNode, TrustedPeer, DEFAULT_AUDIO_UDP_PORT, DEFAULT_CTRL_PORT,
+    AudioCallback, ConnectedCallback, ControlCallback, PeerLinkInfo, ReceivedAudioFrame,
+    TransportError, TransportNode, TrustedPeer, DEFAULT_AUDIO_UDP_PORT, DEFAULT_CTRL_PORT,
     DEFAULT_USB_AUDIO_TCP_PORT,
 };
 pub use usb_adb::{UsbAdbManager, UsbDevice, UsbTunnelError};
@@ -133,5 +133,117 @@ mod tests {
 
         client.stop();
         host.stop();
+    }
+
+    #[test]
+    fn on_connected_pushes_state_sync_on_pair_and_resume_and_clears_on_disconnect() {
+        use protocol::{ArbitrationPolicy, LatencyTier};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let host_id = DeviceIdentity::generate("XYZ-PC");
+        let client_id = DeviceIdentity::generate("Android-Phone");
+
+        let host = Arc::new(
+            TransportNode::start(host_id.clone(), DevicePlatform::Windows, 0, 0, 0)
+                .expect("start host"),
+        );
+        let client = TransportNode::start(client_id.clone(), DevicePlatform::Android, 0, 0, 0)
+            .expect("start client");
+
+        let connect_count = Arc::new(AtomicUsize::new(0));
+        {
+            let host_w = Arc::downgrade(&host);
+            let cnt = Arc::clone(&connect_count);
+            let pc_id = host_id.device_id;
+            host.set_on_connected(Arc::new(move |_info| {
+                let rev = cnt.fetch_add(1, Ordering::AcqRel) as u64 + 1;
+                if let Some(h) = host_w.upgrade() {
+                    let _ = h.send_control(&ControlMessage::StateSync {
+                        revision: rev,
+                        hub_device_id: pc_id,
+                        mode: DualMode::SimultaneousMix,
+                        arbitration: ArbitrationPolicy::LastActiveWins,
+                        debounce_ms: 180,
+                        release_ms: 600,
+                        auto_pause_displaced: false,
+                        ducking: DuckingConfig {
+                            enabled: true,
+                            duck_gain: 0.35,
+                            ..DuckingConfig::default()
+                        },
+                        latency_tier: LatencyTier::HiFi,
+                        pc_volume: 0.9,
+                        pc_muted: false,
+                        remote_volume: 1.15,
+                        remote_muted: true,
+                    });
+                }
+            }));
+        }
+
+        let client_msgs = Arc::new(Mutex::new(Vec::<ControlMessage>::new()));
+        {
+            let msgs_c = Arc::clone(&client_msgs);
+            client.set_on_control(Arc::new(move |_peer_id, msg| {
+                msgs_c.lock().unwrap().push(msg);
+            }));
+        }
+
+        let host_addr: SocketAddr = format!("127.0.0.1:{}", host.ctrl_port()).parse().unwrap();
+        let pin = host.pairing_pin();
+        client
+            .connect_and_pair(host_addr, &host_id.public_key_hex(), &pin, TransportKind::LanWifi)
+            .expect("pair");
+
+        std::thread::sleep(Duration::from_millis(120));
+        assert_eq!(connect_count.load(Ordering::Acquire), 1);
+        {
+            let msgs = client_msgs.lock().unwrap();
+            assert!(
+                msgs.iter().any(|m| matches!(
+                    m,
+                    ControlMessage::StateSync {
+                        revision: 1,
+                        mode: DualMode::SimultaneousMix,
+                        latency_tier: LatencyTier::HiFi,
+                        remote_muted: true,
+                        ..
+                    }
+                )),
+                "expected StateSync rev 1 after PairRequest, got {msgs:?}"
+            );
+        }
+
+        // Disconnect client and confirm host clears active_peer automatically
+        client.disconnect();
+        std::thread::sleep(Duration::from_millis(320));
+        assert!(
+            host.active_peer_info().is_none(),
+            "host should clear active_peer when client disconnects"
+        );
+
+        // Silent resume must trigger on_connected again with rev 2
+        client_msgs.lock().unwrap().clear();
+        client
+            .reconnect_trusted(host_addr, TransportKind::UsbWired)
+            .expect("resume");
+        std::thread::sleep(Duration::from_millis(120));
+        assert_eq!(connect_count.load(Ordering::Acquire), 2);
+        {
+            let msgs = client_msgs.lock().unwrap();
+            assert!(
+                msgs.iter().any(|m| matches!(
+                    m,
+                    ControlMessage::StateSync {
+                        revision: 2,
+                        latency_tier: LatencyTier::HiFi,
+                        ..
+                    }
+                )),
+                "expected StateSync rev 2 after AuthResume, got {msgs:?}"
+            );
+        }
+
+        drop(client);
     }
 }

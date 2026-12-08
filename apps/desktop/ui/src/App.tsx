@@ -79,6 +79,15 @@ export function App() {
   const pcDotRef = useRef<HTMLSpanElement | null>(null);
   const remoteDotRef = useRef<HTMLSpanElement | null>(null);
   const lastDiscreteRef = useRef<string>("");
+  const lastRemoteSyncRevRef = useRef<number>(-1);
+  const remoteSyncPendingRef = useRef<boolean>(false);
+  const lastPeerIdRef = useRef<number | null>(null);
+  const volDraggingRef = useRef<boolean>(false);
+  const arbDraggingRef = useRef<boolean>(false);
+  const [modeSyncFlash, setModeSyncFlash] = useState<boolean>(false);
+  const [volSyncFlash, setVolSyncFlash] = useState<boolean>(false);
+  const modeFlashTimerRef = useRef<number | null>(null);
+  const volFlashTimerRef = useRef<number | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetryTick | null>(null);
 
   // Trailing 28ms throttlers for ultra-fast zero-COM-enumeration live IPC during slider drags
@@ -94,6 +103,8 @@ export function App() {
       if (dspTimerRef.current !== null) window.clearTimeout(dspTimerRef.current);
       if (volTimerRef.current !== null) window.clearTimeout(volTimerRef.current);
       if (arbTimerRef.current !== null) window.clearTimeout(arbTimerRef.current);
+      if (modeFlashTimerRef.current !== null) window.clearTimeout(modeFlashTimerRef.current);
+      if (volFlashTimerRef.current !== null) window.clearTimeout(volFlashTimerRef.current);
     };
   }, []);
 
@@ -176,11 +187,58 @@ export function App() {
         }
 
         const discreteKey = `${tick.active_exclusive_device ?? ""}|${tick.active_peer?.peer_device_id ?? ""}|${tick.active_peer?.transport ?? ""}|${tick.fxsound_conflict}|${tick.track}|${tick.virtual_locked}|${tick.virtual_device_name ?? ""}|${tick.mode}|${tick.role}|${tick.dsp_power}|${tick.latency_tier}`;
+        const prevPeerId = lastPeerIdRef.current;
+        const curPeerId = tick.active_peer?.peer_device_id ?? null;
+        if (lastDiscreteRef.current !== "" && prevPeerId === null && curPeerId !== null) {
+          showToast(`已连接 ${tick.active_peer?.peer_name ?? "手机"}，已下发电脑端配置基准`);
+        }
+        lastPeerIdRef.current = curPeerId;
+
+        if (lastRemoteSyncRevRef.current !== -1 && tick.remote_sync_rev !== lastRemoteSyncRevRef.current) {
+          remoteSyncPendingRef.current = true;
+          const kind = tick.last_sync_kind ?? "";
+          if (kind === "volume") {
+            setVolSyncFlash(true);
+            if (volFlashTimerRef.current !== null) window.clearTimeout(volFlashTimerRef.current);
+            volFlashTimerRef.current = window.setTimeout(() => setVolSyncFlash(false), 880);
+          } else {
+            setModeSyncFlash(true);
+            if (modeFlashTimerRef.current !== null) window.clearTimeout(modeFlashTimerRef.current);
+            modeFlashTimerRef.current = window.setTimeout(() => setModeSyncFlash(false), 880);
+          }
+          if (tick.last_sync_note) {
+            showToast(tick.last_sync_note);
+          }
+        }
+        lastRemoteSyncRevRef.current = tick.remote_sync_rev;
+
+        // Flush full snapshot ONLY when a remote update occurred and user is not mid-drag
+        // (avoids redundant COM device enumeration during local desktop slider drags).
+        if (remoteSyncPendingRef.current && !volDraggingRef.current && !arbDraggingRef.current) {
+          remoteSyncPendingRef.current = false;
+          api
+            .getSnapshot()
+            .then((fresh) => {
+              setSnap((cur) => {
+                if (!cur) return fresh;
+                return {
+                  ...fresh,
+                  pc_volume: volDraggingRef.current ? cur.pc_volume : fresh.pc_volume,
+                  pc_muted: volDraggingRef.current ? cur.pc_muted : fresh.pc_muted,
+                  remote_volume: volDraggingRef.current ? cur.remote_volume : fresh.remote_volume,
+                  remote_muted: volDraggingRef.current ? cur.remote_muted : fresh.remote_muted,
+                  arbiter: arbDraggingRef.current ? cur.arbiter : fresh.arbiter,
+                };
+              });
+            })
+            .catch(() => {});
+        }
+
         if (discreteKey !== lastDiscreteRef.current) {
           const prevKey = lastDiscreteRef.current;
           lastDiscreteRef.current = discreteKey;
           setTelemetry(tick);
-          // Sync discrete backend mutations (tray menu, global hotkeys Ctrl+Alt+M/E/S, mobile QR scan-in, virtual lock changes)
+          // Sync discrete backend mutations (tray menu, global hotkeys, mobile control sync, virtual lock)
           if (prevKey !== "") {
             setSnap((prev) => {
               if (!prev) return prev;
@@ -216,7 +274,7 @@ export function App() {
       } catch {}
     }, 40);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [showToast]);
 
   // Periodic peer & device refresh when pairing dialog is open
   useEffect(() => {
@@ -281,6 +339,7 @@ export function App() {
 
   const updateVolumeLive = useCallback(
     (isLocal: boolean, gain: number, muted: boolean, immediate = false) => {
+      volDraggingRef.current = !immediate;
       const clamped = Math.max(0, Math.min(1.5, gain));
       setSnap((prev) => {
         if (!prev) return prev;
@@ -313,6 +372,7 @@ export function App() {
 
   const updateArbiterLive = useCallback(
     (updater: (prev: AppSnapshot["arbiter"]) => AppSnapshot["arbiter"], immediate = false) => {
+      arbDraggingRef.current = !immediate;
       setSnap((prev) => {
         if (!prev) return prev;
         const nextArb = updater(prev.arbiter);
@@ -566,9 +626,22 @@ export function App() {
       {/* Dual-Mode & Device Routing Deck */}
       <section className="dual-deck">
         {/* Card 1: Dual Mode & Role */}
-        <div className="card">
+        <div className={`card${modeSyncFlash ? " sync-flash" : ""}`}>
           <div className="card-header">
-            <span className="card-title">双模切换与中枢角色</span>
+            <div className="card-title-group">
+              <span className="card-title">双模切换与中枢角色</span>
+              <span
+                className={`sync-pill${activePeer ? " synced" : ""}`}
+                title={
+                  activePeer
+                    ? "已与手机端实时双向同步（建连时以电脑端为准对齐）"
+                    : "未连接手机，当前修改仅保存在本机"
+                }
+              >
+                <span className="sync-dot" />
+                {activePeer ? "已同步" : "本地"}
+              </span>
+            </div>
             <select
               aria-label="延迟档位"
               className="field tier-select"
@@ -741,9 +814,22 @@ export function App() {
         </div>
 
         {/* Card 2: Channel Mixers & Real Headphone Output */}
-        <div className="card">
+        <div className={`card${volSyncFlash ? " sync-flash" : ""}`}>
           <div className="card-header">
-            <span className="card-title">双通道音量与目标耳机</span>
+            <div className="card-title-group">
+              <span className="card-title">双通道音量与目标耳机</span>
+              <span
+                className={`sync-pill${activePeer ? " synced" : ""}`}
+                title={
+                  activePeer
+                    ? "双通道音量与静音状态已与手机端实时双向同步"
+                    : "未连接手机，当前音量仅保存在本机"
+                }
+              >
+                <span className="sync-dot" />
+                {activePeer ? "已同步" : "本地"}
+              </span>
+            </div>
             <label
               className="row muted"
               style={{ cursor: "pointer", fontSize: 11.5 }}

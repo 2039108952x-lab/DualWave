@@ -79,8 +79,21 @@ class DualWaveRepository private constructor(context: Context) {
     private val _batteryWhitelisted = MutableStateFlow(KeepAliveHelper.isIgnoringBatteryOptimizations(appContext))
     val batteryWhitelisted: StateFlow<Boolean> = _batteryWhitelisted.asStateFlow()
 
+    private val _syncNotice = MutableStateFlow<String?>(null)
+    val syncNotice: StateFlow<String?> = _syncNotice.asStateFlow()
+
+    private val _syncFlashEvent = MutableStateFlow(0L to "")
+    val syncFlashEvent: StateFlow<Pair<Long, String>> = _syncFlashEvent.asStateFlow()
+
+    @Volatile private var lastTelemetryStateRev: Long = -1L
+    @Volatile private var lastRemoteSyncRev: Long = -1L
+    @Volatile private var lastPeerConnected: Boolean? = null
+    @Volatile private var headphoneInitialized: Boolean = false
+
     private val headphoneWatcher = HeadphoneWatcher(appContext) { hp ->
         val hadHeadphone = _headphone.value != null
+        val isRealTransition = headphoneInitialized
+        headphoneInitialized = true
         _headphone.value = hp
         if (nativePtr != 0L) {
             val payload = buildJsonObject {
@@ -91,7 +104,7 @@ class DualWaveRepository private constructor(context: Context) {
                 }
             }.toString()
             dispatchSnapshotCommand(payload)
-            if (_preferences.value.autoSwitchHubOnHeadphone) {
+            if (isRealTransition && _preferences.value.autoSwitchHubOnHeadphone) {
                 if (hp != null && !hadHeadphone && _snapshot.value.role != "hub") {
                     setRole("hub")
                 } else if (hp == null && hadHeadphone && _snapshot.value.role == "hub") {
@@ -165,15 +178,62 @@ class DualWaveRepository private constructor(context: Context) {
         }
     }
 
+    private fun applyRoleAudioSideEffects(snap: MobileSnapshotDto) {
+        if (snap.role == "hub") {
+            stopSourceCapture()
+            if (nativePtr != 0L) NativeBridge.nativeStartHubOutput(nativePtr)
+            if (_preferences.value.enableSystemEq) {
+                systemEq.apply(snap.dsp)
+            }
+        } else {
+            if (nativePtr != 0L) NativeBridge.nativeStopHubOutput(nativePtr)
+            systemEq.release()
+        }
+    }
+
+    fun clearSyncNotice() {
+        _syncNotice.value = null
+    }
+
     fun pollTelemetryAndRemoteControl() {
         if (nativePtr == 0L) return
         if (NativeBridge.nativePollRemotePause(nativePtr)) {
             mediaCtrl.pauseLocalMedia()
         }
         val resp = NativeBridge.nativeCommandJson(nativePtr, """{"cmd":"get_telemetry"}""")
-        try {
-            _telemetry.value = json.decodeFromString<MobileTelemetryDto>(resp)
+        val tele = try {
+            json.decodeFromString<MobileTelemetryDto>(resp)
         } catch (_: Throwable) {
+            return
+        }
+        _telemetry.value = tele
+
+        val nowConnected = tele.connectedPeerName != null
+        val revChanged = lastTelemetryStateRev != -1L && tele.stateRev != lastTelemetryStateRev
+        val remoteChanged =
+            (lastRemoteSyncRev != -1L && tele.remoteSyncRev != lastRemoteSyncRev) ||
+                (lastRemoteSyncRev == -1L && tele.remoteSyncRev > 0L)
+        val connChanged = lastPeerConnected != null && nowConnected != lastPeerConnected
+
+        lastTelemetryStateRev = tele.stateRev
+        lastRemoteSyncRev = tele.remoteSyncRev
+        lastPeerConnected = nowConnected
+
+        if (revChanged || remoteChanged || connChanged) {
+            val prevRole = _snapshot.value.role
+            val fresh = dispatchSnapshotCommand("""{"cmd":"get_snapshot"}""")
+            // Reconcile Oboe Hub output & source capture automatically whenever PC changes role
+            // (never calls setRole back to Rust, preventing ping-pong loops).
+            if (fresh != null && fresh.role != prevRole) {
+                applyRoleAudioSideEffects(fresh)
+            }
+            if (remoteChanged) {
+                _syncFlashEvent.value = tele.remoteSyncRev to (tele.lastSyncKind ?: "initial")
+                val note = tele.lastSyncNote
+                if (!note.isNullOrBlank()) {
+                    _syncNotice.value = note
+                }
+            }
         }
     }
 
@@ -183,14 +243,7 @@ class DualWaveRepository private constructor(context: Context) {
 
     fun setRole(role: String) {
         val snap = dispatchSnapshotCommand("""{"cmd":"set_role","role":"$role"}""") ?: return
-        if (snap.role == "hub") {
-            stopSourceCapture()
-            if (nativePtr != 0L) NativeBridge.nativeStartHubOutput(nativePtr)
-            systemEq.apply(snap.dsp)
-        } else {
-            if (nativePtr != 0L) NativeBridge.nativeStopHubOutput(nativePtr)
-            systemEq.release()
-        }
+        applyRoleAudioSideEffects(snap)
     }
 
     fun setMode(mode: String) {

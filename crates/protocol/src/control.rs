@@ -168,6 +168,27 @@ pub enum ControlMessage {
         gain: f32,
         muted: bool,
     },
+    /// Full authoritative state snapshot pushed by PC upon connection / reconnect so both ends
+    /// immediately converge on role, dual-mode, arbitration, latency tier, and channel volumes.
+    StateSync {
+        revision: u64,
+        hub_device_id: u32,
+        mode: DualMode,
+        arbitration: ArbitrationPolicy,
+        debounce_ms: u32,
+        release_ms: u32,
+        auto_pause_displaced: bool,
+        ducking: DuckingConfig,
+        latency_tier: LatencyTier,
+        #[serde(default = "default_unit_gain")]
+        pc_volume: f32,
+        #[serde(default)]
+        pc_muted: bool,
+        #[serde(default = "default_unit_gain")]
+        remote_volume: f32,
+        #[serde(default)]
+        remote_muted: bool,
+    },
     Telemetry {
         device_id: u32,
         active_source_id: Option<u32>,
@@ -181,6 +202,10 @@ pub enum ControlMessage {
     Pong {
         ts_us: u64,
     },
+}
+
+fn default_unit_gain() -> f32 {
+    1.0
 }
 
 /// Encodes a control message with a 4-byte big-endian length prefix for TCP framing.

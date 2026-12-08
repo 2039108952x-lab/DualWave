@@ -10,7 +10,7 @@ use std::fs;
 use std::net::SocketAddr;
 use std::os::raw::c_char;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -78,6 +78,13 @@ pub struct MobileTelemetry {
     pub spectrum: Vec<f32>,
     pub connected_peer_name: Option<String>,
     pub transport_kind: Option<TransportKind>,
+    pub role: DeviceRole,
+    pub mode: DualMode,
+    pub latency_tier: LatencyTier,
+    pub state_rev: u64,
+    pub remote_sync_rev: u64,
+    pub last_sync_kind: Option<String>,
+    pub last_sync_note: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -161,6 +168,8 @@ struct MutableState {
     remote_muted: bool,
     local_rms_db: f32,
     remote_rms_db: f32,
+    last_sync_kind: Option<String>,
+    last_sync_note: Option<String>,
 }
 
 struct CaptureAccum {
@@ -180,6 +189,8 @@ pub struct DualWaveEngineHandle {
     state: Arc<RwLock<MutableState>>,
     capture: Mutex<CaptureAccum>,
     pending_remote_pause: Arc<AtomicBool>,
+    state_rev: Arc<AtomicU64>,
+    remote_sync_rev: Arc<AtomicU64>,
 }
 
 impl DualWaveEngineHandle {
@@ -258,9 +269,13 @@ impl DualWaveEngineHandle {
             remote_muted: false,
             local_rms_db: -100.0,
             remote_rms_db: -100.0,
+            last_sync_kind: None,
+            last_sync_note: None,
         }));
 
         let pending_remote_pause = Arc::new(AtomicBool::new(false));
+        let state_rev = Arc::new(AtomicU64::new(1));
+        let remote_sync_rev = Arc::new(AtomicU64::new(0));
 
         // Wire incoming audio frames into AudioMixer
         {
@@ -279,14 +294,16 @@ impl DualWaveEngineHandle {
             }));
         }
 
-        // Wire incoming control messages
+        // Wire incoming control messages (never echo back to prevent ping-pong loops)
         {
             let mixer_c = Arc::clone(&mixer);
             let st_c = Arc::clone(&state);
             let pause_c = Arc::clone(&pending_remote_pause);
+            let rev_c = Arc::clone(&state_rev);
+            let remote_rev_c = Arc::clone(&remote_sync_rev);
             let my_id = identity.device_id;
             let tr_c = Arc::clone(&transport);
-            transport.set_on_control(Arc::new(move |_peer_id, msg| match msg {
+            transport.set_on_control(Arc::new(move |peer_id, msg| match msg {
                 ControlMessage::RemoteMediaControl {
                     target_device_id,
                     action,
@@ -298,11 +315,23 @@ impl DualWaveEngineHandle {
                 ControlMessage::RoleNegotiate {
                     proposed_hub_id, ..
                 } => {
-                    st_c.write().role = if proposed_hub_id == my_id {
+                    let new_role = if proposed_hub_id == my_id {
                         DeviceRole::Hub
                     } else {
                         DeviceRole::Source
                     };
+                    let note = match new_role {
+                        DeviceRole::Hub => "已同步电脑端：耳机连手机",
+                        DeviceRole::Source => "已同步电脑端：耳机连电脑",
+                    };
+                    {
+                        let mut s = st_c.write();
+                        s.role = new_role;
+                        s.last_sync_kind = Some("role".into());
+                        s.last_sync_note = Some(note.into());
+                    }
+                    rev_c.fetch_add(1, Ordering::AcqRel);
+                    remote_rev_c.fetch_add(1, Ordering::AcqRel);
                 }
                 ControlMessage::ModeUpdate {
                     mode,
@@ -314,19 +343,150 @@ impl DualWaveEngineHandle {
                 } => {
                     let updated = {
                         let mut s = st_c.write();
+                        let mode_changed = s.arbiter.mode != mode;
                         s.arbiter.mode = mode;
                         s.arbiter.policy = arbitration;
                         s.arbiter.debounce_ms = debounce_ms;
                         s.arbiter.release_ms = release_ms;
                         s.arbiter.auto_pause_displaced = auto_pause_displaced;
                         s.arbiter.ducking = ducking;
+                        s.last_sync_kind = Some("mode".into());
+                        s.last_sync_note = Some(if mode_changed {
+                            match mode {
+                                DualMode::Exclusive => "已同步电脑端：模式一（独占）".into(),
+                                DualMode::SimultaneousMix => "已同步电脑端：模式二（同播）".into(),
+                            }
+                        } else {
+                            "已同步电脑端：双模闪避/仲裁参数".into()
+                        });
                         s.arbiter.clone()
                     };
                     mixer_c.lock().set_arbiter_config(updated);
+                    rev_c.fetch_add(1, Ordering::AcqRel);
+                    remote_rev_c.fetch_add(1, Ordering::AcqRel);
                 }
                 ControlMessage::LatencyTierUpdate { tier } => {
-                    st_c.write().latency_tier = tier;
+                    let note = match tier {
+                        LatencyTier::EsportsLowLatency => "已同步电脑端：电竞 5ms",
+                        LatencyTier::Balanced => "已同步电脑端：均衡无损",
+                        LatencyTier::HiFi => "已同步电脑端：母带 24-bit",
+                    };
+                    {
+                        let mut s = st_c.write();
+                        s.latency_tier = tier;
+                        s.last_sync_kind = Some("tier".into());
+                        s.last_sync_note = Some(note.into());
+                    }
                     mixer_c.lock().set_latency_tier(tier);
+                    rev_c.fetch_add(1, Ordering::AcqRel);
+                    remote_rev_c.fetch_add(1, Ordering::AcqRel);
+                }
+                ControlMessage::ChannelVolume {
+                    device_id,
+                    gain,
+                    muted,
+                } => {
+                    let clamped = gain.clamp(0.0, 1.5);
+                    {
+                        let mut s = st_c.write();
+                        let mute_note = if device_id == my_id {
+                            let toggled = s.local_muted != muted;
+                            s.local_volume = clamped;
+                            s.local_muted = muted;
+                            if toggled {
+                                Some(if muted {
+                                    "已同步电脑端：手机通道静音".into()
+                                } else {
+                                    "已同步电脑端：手机取消静音".into()
+                                })
+                            } else {
+                                None
+                            }
+                        } else {
+                            let toggled = s.remote_muted != muted;
+                            s.remote_volume = clamped;
+                            s.remote_muted = muted;
+                            if toggled {
+                                Some(if muted {
+                                    "已同步电脑端：电脑通道静音".into()
+                                } else {
+                                    "已同步电脑端：电脑取消静音".into()
+                                })
+                            } else {
+                                None
+                            }
+                        };
+                        s.last_sync_kind = Some("volume".into());
+                        s.last_sync_note = mute_note;
+                    }
+                    mixer_c.lock().set_channel_volume(device_id, clamped, muted);
+                    rev_c.fetch_add(1, Ordering::AcqRel);
+                    remote_rev_c.fetch_add(1, Ordering::AcqRel);
+                }
+                ControlMessage::StateSync {
+                    hub_device_id,
+                    mode,
+                    arbitration,
+                    debounce_ms,
+                    release_ms,
+                    auto_pause_displaced,
+                    ducking,
+                    latency_tier,
+                    pc_volume,
+                    pc_muted,
+                    remote_volume,
+                    remote_muted,
+                    ..
+                } => {
+                    let new_role = if hub_device_id == my_id {
+                        DeviceRole::Hub
+                    } else {
+                        DeviceRole::Source
+                    };
+                    // From PC's perspective: pc_volume is PC (our remote), remote_volume is Android (our local).
+                    let local_v = remote_volume.clamp(0.0, 1.5);
+                    let remote_v = pc_volume.clamp(0.0, 1.5);
+                    let mode_txt = match mode {
+                        DualMode::Exclusive => "模式一",
+                        DualMode::SimultaneousMix => "模式二",
+                    };
+                    let role_txt = match new_role {
+                        DeviceRole::Hub => "耳机连手机",
+                        DeviceRole::Source => "耳机连电脑",
+                    };
+                    let tier_txt = match latency_tier {
+                        LatencyTier::EsportsLowLatency => "电竞 5ms",
+                        LatencyTier::Balanced => "均衡无损",
+                        LatencyTier::HiFi => "母带 24-bit",
+                    };
+                    let updated_arb = {
+                        let mut s = st_c.write();
+                        s.role = new_role;
+                        s.latency_tier = latency_tier;
+                        s.arbiter.mode = mode;
+                        s.arbiter.policy = arbitration;
+                        s.arbiter.debounce_ms = debounce_ms;
+                        s.arbiter.release_ms = release_ms;
+                        s.arbiter.auto_pause_displaced = auto_pause_displaced;
+                        s.arbiter.ducking = ducking;
+                        s.local_volume = local_v;
+                        s.local_muted = remote_muted;
+                        s.remote_volume = remote_v;
+                        s.remote_muted = pc_muted;
+                        s.last_sync_kind = Some("initial".into());
+                        s.last_sync_note =
+                            Some(format!("已对齐电脑设置：{mode_txt} · {role_txt} · {tier_txt}"));
+                        s.arbiter.clone()
+                    };
+                    {
+                        let mut m = mixer_c.lock();
+                        m.set_arbiter_config(updated_arb);
+                        m.set_latency_tier(latency_tier);
+                        m.set_channel_volume(my_id, local_v, remote_muted);
+                        m.set_channel_volume(peer_id, remote_v, pc_muted);
+                    }
+                    rev_c.fetch_add(1, Ordering::AcqRel);
+                    remote_rev_c.fetch_add(1, Ordering::AcqRel);
                 }
                 ControlMessage::Ping { ts_us } => {
                     let _ = tr_c.send_control(&ControlMessage::Pong { ts_us });
@@ -350,6 +510,8 @@ impl DualWaveEngineHandle {
                 last_voice_at: Instant::now() - Duration::from_secs(1),
             }),
             pending_remote_pause,
+            state_rev,
+            remote_sync_rev,
         })
     }
 
@@ -554,6 +716,13 @@ impl DualWaveEngineHandle {
                     spectrum: bands.to_vec(),
                     connected_peer_name: peer.as_ref().map(|p| p.peer_name.clone()),
                     transport_kind: peer.as_ref().map(|p| p.transport),
+                    role: s.role,
+                    mode: s.arbiter.mode,
+                    latency_tier: s.latency_tier,
+                    state_rev: self.state_rev.load(Ordering::Acquire),
+                    remote_sync_rev: self.remote_sync_rev.load(Ordering::Acquire),
+                    last_sync_kind: s.last_sync_kind.clone(),
+                    last_sync_note: s.last_sync_note.clone(),
                 };
                 serde_json::to_value(t).map_err(|e| e.to_string())
             }
@@ -561,10 +730,12 @@ impl DualWaveEngineHandle {
                 let mut d = self.mixer.lock().dsp_settings().clone();
                 d.power = power;
                 self.mixer.lock().apply_dsp_settings(&d);
+                self.state_rev.fetch_add(1, Ordering::AcqRel);
                 serde_json::to_value(self.snapshot()).map_err(|e| e.to_string())
             }
             BridgeCommand::SetRole { role } => {
                 self.state.write().role = role;
+                self.state_rev.fetch_add(1, Ordering::AcqRel);
                 if let Some(peer) = self.transport.active_peer_info() {
                     let proposed_hub_id = match role {
                         DeviceRole::Hub => self.identity.device_id,
@@ -586,6 +757,7 @@ impl DualWaveEngineHandle {
                     s.arbiter.clone()
                 };
                 self.mixer.lock().set_arbiter_config(cfg.clone());
+                self.state_rev.fetch_add(1, Ordering::AcqRel);
                 let _ = self.transport.send_control(&ControlMessage::ModeUpdate {
                     mode: cfg.mode,
                     arbitration: cfg.policy,
@@ -599,6 +771,7 @@ impl DualWaveEngineHandle {
             BridgeCommand::SetArbiterConfig { config } => {
                 self.state.write().arbiter = config.clone();
                 self.mixer.lock().set_arbiter_config(config.clone());
+                self.state_rev.fetch_add(1, Ordering::AcqRel);
                 let _ = self.transport.send_control(&ControlMessage::ModeUpdate {
                     mode: config.mode,
                     arbitration: config.policy,
@@ -694,20 +867,27 @@ impl DualWaveEngineHandle {
                 gain,
                 muted,
             } => {
+                let clamped = gain.clamp(0.0, 1.5);
                 let target_id = if is_local {
                     let mut s = self.state.write();
-                    s.local_volume = gain.clamp(0.0, 1.5);
+                    s.local_volume = clamped;
                     s.local_muted = muted;
                     Some(self.identity.device_id)
                 } else {
                     let mut s = self.state.write();
-                    s.remote_volume = gain.clamp(0.0, 1.5);
+                    s.remote_volume = clamped;
                     s.remote_muted = muted;
                     self.transport.active_peer_info().map(|p| p.peer_device_id)
                 };
                 if let Some(dev_id) = target_id {
-                    self.mixer.lock().set_channel_volume(dev_id, gain, muted);
+                    self.mixer.lock().set_channel_volume(dev_id, clamped, muted);
+                    let _ = self.transport.send_control(&ControlMessage::ChannelVolume {
+                        device_id: dev_id,
+                        gain: clamped,
+                        muted,
+                    });
                 }
+                self.state_rev.fetch_add(1, Ordering::AcqRel);
                 serde_json::to_value(self.snapshot()).map_err(|e| e.to_string())
             }
             BridgeCommand::ForceActive { is_local } => {
@@ -725,6 +905,7 @@ impl DualWaveEngineHandle {
             BridgeCommand::SetLatencyTier { tier } => {
                 self.state.write().latency_tier = tier;
                 self.mixer.lock().set_latency_tier(tier);
+                self.state_rev.fetch_add(1, Ordering::AcqRel);
                 let _ = self
                     .transport
                     .send_control(&ControlMessage::LatencyTierUpdate { tier });
@@ -743,10 +924,8 @@ impl DualWaveEngineHandle {
                         .connect_and_pair(a, &pubkey_hex, &pin, TransportKind::LanWifi)
                         .map_err(|e| e.to_string())
                         .and_then(|_| {
-                            let tier = self.state.read().latency_tier;
-                            let _ = self
-                                .transport
-                                .send_control(&ControlMessage::LatencyTierUpdate { tier });
+                            // Do NOT push local LatencyTierUpdate here — PC pushes authoritative
+                            // full StateSync automatically via `on_connected`.
                             serde_json::to_value(self.snapshot()).map_err(|e| e.to_string())
                         }),
                     Err(e) => Err(e.to_string()),
@@ -953,6 +1132,130 @@ mod tests {
 
             dw_engine_destroy(h);
         }
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn ffi_pair_converges_to_pc_state_sync_and_syncs_bidirectional_updates() {
+        use protocol::{ArbitrationPolicy, DuckingConfig};
+
+        let tmp = std::env::temp_dir().join("dualwave_ffi_sync_test");
+        let _ = fs::remove_dir_all(&tmp);
+        let android =
+            DualWaveEngineHandle::create("Android-Sync", tmp.to_string_lossy().as_ref())
+                .expect("create android handle");
+
+        // Configure conflicting offline state on Android (matches user screenshot):
+        // Hub ("耳机连手机") + Exclusive ("模式一") + Balanced ("均衡无损")
+        let _ = android.handle_command_json(r#"{"cmd":"set_role","role":"hub"}"#);
+        let _ = android.handle_command_json(r#"{"cmd":"set_mode","mode":"exclusive"}"#);
+        let _ = android.handle_command_json(r#"{"cmd":"set_latency_tier","tier":"balanced"}"#);
+
+        // Start simulated PC host with HiFi + SimultaneousMix + Hub ("耳机连电脑") + ducking + custom volumes
+        let pc_id = DeviceIdentity::generate("XYZ-PC");
+        let pc = Arc::new(
+            TransportNode::start(pc_id.clone(), DevicePlatform::Windows, 0, 0, 0)
+                .expect("start pc node"),
+        );
+        let pc_received = Arc::new(Mutex::new(Vec::<ControlMessage>::new()));
+        {
+            let rx = Arc::clone(&pc_received);
+            pc.set_on_control(Arc::new(move |_peer_id, msg| {
+                rx.lock().push(msg);
+            }));
+        }
+        {
+            let pc_w = Arc::downgrade(&pc);
+            let hub_id = pc_id.device_id;
+            pc.set_on_connected(Arc::new(move |_info| {
+                if let Some(node) = pc_w.upgrade() {
+                    let _ = node.send_control(&ControlMessage::StateSync {
+                        revision: 1,
+                        hub_device_id: hub_id,
+                        mode: DualMode::SimultaneousMix,
+                        arbitration: ArbitrationPolicy::LastActiveWins,
+                        debounce_ms: 210,
+                        release_ms: 550,
+                        auto_pause_displaced: false,
+                        ducking: DuckingConfig {
+                            enabled: true,
+                            duck_gain: 0.35,
+                            ..DuckingConfig::default()
+                        },
+                        latency_tier: LatencyTier::HiFi,
+                        pc_volume: 0.8,
+                        pc_muted: false,
+                        remote_volume: 1.25,
+                        remote_muted: true,
+                    });
+                }
+            }));
+        }
+
+        let pair_cmd = serde_json::json!({
+            "cmd": "pair_lan",
+            "ip": "127.0.0.1",
+            "port": pc.ctrl_port(),
+            "pubkey_hex": pc_id.public_key_hex(),
+            "pin": pc.pairing_pin(),
+        })
+        .to_string();
+        let pair_resp = android.handle_command_json(&pair_cmd);
+        assert!(!pair_resp.contains("\"error\""), "pair failed: {pair_resp}");
+
+        std::thread::sleep(Duration::from_millis(120));
+
+        // 1. Android MUST NOT overwrite PC's HiFi tier on connect!
+        assert!(
+            pc_received.lock().is_empty(),
+            "Android should not emit backwards control packets on PairLan, got {:?}",
+            *pc_received.lock()
+        );
+
+        // 2. MobileTelemetry must expose bumped remote_sync_rev + updated role/mode/tier
+        let tele: MobileTelemetry =
+            serde_json::from_str(&android.handle_command_json(r#"{"cmd":"get_telemetry"}"#))
+                .expect("telemetry json");
+        assert!(tele.remote_sync_rev >= 1);
+        assert_eq!(tele.role, DeviceRole::Source);
+        assert_eq!(tele.mode, DualMode::SimultaneousMix);
+        assert_eq!(tele.latency_tier, LatencyTier::HiFi);
+        assert_eq!(tele.last_sync_kind.as_deref(), Some("initial"));
+
+        // 3. Snapshot must match PC's full authoritative baseline (including swapped local/remote volumes)
+        let snap: MobileSnapshot =
+            serde_json::from_str(&android.handle_command_json(r#"{"cmd":"get_snapshot"}"#))
+                .expect("snapshot json");
+        assert_eq!(snap.role, DeviceRole::Source);
+        assert_eq!(snap.arbiter.mode, DualMode::SimultaneousMix);
+        assert_eq!(snap.arbiter.debounce_ms, 210);
+        assert!(snap.arbiter.ducking.enabled);
+        assert!((snap.arbiter.ducking.duck_gain - 0.35).abs() < 1e-4);
+        assert_eq!(snap.latency_tier, LatencyTier::HiFi);
+        assert!((snap.local_volume - 1.25).abs() < 1e-4);
+        assert!(snap.local_muted);
+        assert!((snap.remote_volume - 0.8).abs() < 1e-4);
+        assert!(!snap.remote_muted);
+
+        // 4. Live change from Android propagates cleanly to PC (Plan A bidirectional)
+        let _ = android.handle_command_json(r#"{"cmd":"set_role","role":"hub"}"#);
+        let _ = android.handle_command_json(
+            r#"{"cmd":"set_channel_volume","is_local":true,"gain":0.65,"muted":false}"#,
+        );
+        std::thread::sleep(Duration::from_millis(100));
+        let rx = pc_received.lock();
+        assert!(rx.iter().any(|m| matches!(
+            m,
+            ControlMessage::RoleNegotiate { proposed_hub_id, .. } if *proposed_hub_id == snap.local_device_id
+        )));
+        assert!(rx.iter().any(|m| matches!(
+            m,
+            ControlMessage::ChannelVolume { device_id, gain, muted }
+                if *device_id == snap.local_device_id && (*gain - 0.65).abs() < 1e-4 && !*muted
+        )));
+        drop(rx);
+
+        drop(android);
         let _ = fs::remove_dir_all(&tmp);
     }
 }

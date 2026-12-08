@@ -101,6 +101,7 @@ fn write_control_frame(stream: &mut TcpStream, msg: &ControlMessage) -> Result<(
 
 pub type AudioCallback = Arc<dyn Fn(ReceivedAudioFrame) + Send + Sync>;
 pub type ControlCallback = Arc<dyn Fn(u32, ControlMessage) + Send + Sync>;
+pub type ConnectedCallback = Arc<dyn Fn(PeerLinkInfo) + Send + Sync>;
 
 struct ActivePeer {
     info: PeerLinkInfo,
@@ -125,6 +126,7 @@ pub struct TransportNode {
     stop: Arc<AtomicBool>,
     on_audio: Arc<RwLock<Option<AudioCallback>>>,
     on_control: Arc<RwLock<Option<ControlCallback>>>,
+    on_connected: Arc<RwLock<Option<ConnectedCallback>>>,
     threads: Vec<JoinHandle<()>>,
 }
 
@@ -157,6 +159,7 @@ impl TransportNode {
         let stop = Arc::new(AtomicBool::new(false));
         let on_audio: Arc<RwLock<Option<AudioCallback>>> = Arc::new(RwLock::new(None));
         let on_control: Arc<RwLock<Option<ControlCallback>>> = Arc::new(RwLock::new(None));
+        let on_connected: Arc<RwLock<Option<ConnectedCallback>>> = Arc::new(RwLock::new(None));
 
         let mut threads = Vec::new();
 
@@ -263,6 +266,7 @@ impl TransportNode {
             let trusted_c = Arc::clone(&trusted_peers);
             let active_c = Arc::clone(&active_peer);
             let cb_c = Arc::clone(&on_control);
+            let conn_c = Arc::clone(&on_connected);
             threads.push(
                 thread::Builder::new()
                     .name("dw-ctrl-accept".into())
@@ -278,6 +282,7 @@ impl TransportNode {
                                     let trusted_h = Arc::clone(&trusted_c);
                                     let active_h = Arc::clone(&active_c);
                                     let cb_h = Arc::clone(&cb_c);
+                                    let conn_h = Arc::clone(&conn_c);
                                     let stop_h = Arc::clone(&stop_c);
                                     let _ = thread::Builder::new()
                                         .name("dw-ctrl-peer".into())
@@ -291,6 +296,7 @@ impl TransportNode {
                                                 trusted_h,
                                                 active_h,
                                                 cb_h,
+                                                conn_h,
                                                 stop_h,
                                             );
                                         });
@@ -320,6 +326,7 @@ impl TransportNode {
             stop,
             on_audio,
             on_control,
+            on_connected,
             threads,
         })
     }
@@ -368,6 +375,10 @@ impl TransportNode {
 
     pub fn set_on_control(&self, cb: ControlCallback) {
         *self.on_control.write() = Some(cb);
+    }
+
+    pub fn set_on_connected(&self, cb: ConnectedCallback) {
+        *self.on_connected.write() = Some(cb);
     }
 
     /// Initiates a first-time PIN/QR authenticated encrypted connection to a peer host.
@@ -520,15 +531,23 @@ impl TransportNode {
         let _ = reader.set_read_timeout(Some(Duration::from_millis(200)));
         let ctrl_tx = Arc::new(Mutex::new(stream));
 
-        *self.active_peer.write() = Some(ActivePeer {
+        let ctrl_tx_guard = Arc::clone(&ctrl_tx);
+        let prev_peer = self.active_peer.write().replace(ActivePeer {
             info: info.clone(),
             cipher,
             ctrl_tx,
             usb_audio_tx: Arc::new(Mutex::new(None)),
         });
+        if let Some(old) = prev_peer {
+            let _ = old.ctrl_tx.lock().shutdown(std::net::Shutdown::Both);
+            if let Some(usb) = old.usb_audio_tx.lock().take() {
+                let _ = usb.shutdown(std::net::Shutdown::Both);
+            }
+        }
 
         let stop_c = Arc::clone(&self.stop);
         let cb_c = Arc::clone(&self.on_control);
+        let active_c = Arc::clone(&self.active_peer);
         let peer_id = info.peer_device_id;
         let _ = thread::Builder::new()
             .name("dw-ctrl-rx".into())
@@ -549,7 +568,17 @@ impl TransportNode {
                         Err(_) => break,
                     }
                 }
+                let mut guard = active_c.write();
+                if guard
+                    .as_ref()
+                    .is_some_and(|p| Arc::ptr_eq(&p.ctrl_tx, &ctrl_tx_guard))
+                {
+                    *guard = None;
+                }
             });
+        if let Some(cb) = self.on_connected.read().clone() {
+            cb(info);
+        }
         Ok(())
     }
 
@@ -563,6 +592,7 @@ impl TransportNode {
         trusted_peers: Arc<RwLock<HashMap<u32, TrustedPeer>>>,
         active_peer: Arc<RwLock<Option<ActivePeer>>>,
         on_control: Arc<RwLock<Option<ControlCallback>>>,
+        on_connected: Arc<RwLock<Option<ConnectedCallback>>>,
         stop: Arc<AtomicBool>,
     ) {
         let Ok(first_msg) = read_control_frame(&mut stream) else {
@@ -734,7 +764,14 @@ impl TransportNode {
             usb_audio_tx: Arc::new(Mutex::new(None)),
         });
         if write_control_frame(&mut ctrl_tx.lock(), &resp_msg).is_err() {
+            let mut guard = active_peer.write();
+            if guard.as_ref().is_some_and(|p| Arc::ptr_eq(&p.ctrl_tx, &ctrl_tx)) {
+                *guard = None;
+            }
             return;
+        }
+        if let Some(cb) = on_connected.read().clone() {
+            cb(info.clone());
         }
 
         while !stop.load(Ordering::Relaxed) {
@@ -752,6 +789,10 @@ impl TransportNode {
                 }
                 Err(_) => break,
             }
+        }
+        let mut guard = active_peer.write();
+        if guard.as_ref().is_some_and(|p| Arc::ptr_eq(&p.ctrl_tx, &ctrl_tx)) {
+            *guard = None;
         }
     }
 
@@ -843,7 +884,12 @@ impl TransportNode {
     }
 
     pub fn disconnect(&self) {
-        *self.active_peer.write() = None;
+        if let Some(peer) = self.active_peer.write().take() {
+            let _ = peer.ctrl_tx.lock().shutdown(std::net::Shutdown::Both);
+            if let Some(usb) = peer.usb_audio_tx.lock().take() {
+                let _ = usb.shutdown(std::net::Shutdown::Both);
+            }
+        }
     }
 
     pub fn signal_stop(&self) {
