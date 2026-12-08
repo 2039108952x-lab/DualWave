@@ -1,178 +1,213 @@
 <div align="center">
-  <img src="apps/desktop/src-tauri/icons/icon.png" alt="DualWave Logo" width="112" height="112" />
+  <img src="apps/desktop/src-tauri/icons/icon.png" alt="DualWave Logo" width="108" height="108" />
   <h1>DualWave</h1>
-  <p><strong>虚拟双模耳机音频中枢 · 1:1 FxSound 跨平台无损 DSP 引擎</strong></p>
-  <p>让任意普通单模耳机（有线 / 2.4G / 单点蓝牙）同时畅享电脑与手机/平板音频，支持「谁发声切谁」与「双设备同时发声」自由切换，内置全链路无损低延迟传输与离线扫码秒连。</p>
+  <p><strong>Turn Any Regular Headset Into a Virtual Dual-Mode PC + Phone Audio Hub</strong></p>
+  <p>5ms Lossless LAN/USB Audio Streaming · Auto-Ducking Mixer · Built-in 1:1 FxSound 10-Band DSP · Offline QR Pairing</p>
 
   <p>
-    <a href="https://github.com/2039108952x-lab/DualWave/releases/tag/v1.1.0">
-      <img src="https://img.shields.io/badge/Release-v1.1.0%20终版-e63462?style=for-the-badge" alt="Release v1.1.0" />
-    </a>
-    <img src="https://img.shields.io/badge/Platform-Windows%2011%20%7C%20Android%2010%2B-00b8e6?style=for-the-badge" alt="Platforms" />
-    <img src="https://img.shields.io/badge/Audio-48kHz%2016--bit%20%2F%2024--bit%20Lossless-22c55e?style=for-the-badge" alt="Lossless Audio" />
-    <img src="https://img.shields.io/badge/License-AGPL--3.0--or--later-6366f1?style=for-the-badge" alt="AGPL-3.0" />
+    <strong>English</strong> &nbsp;|&nbsp; <a href="README.zh-CN.md">简体中文</a>
   </p>
+
+  <p>
+    <a href="https://github.com/2039108952x-lab/DualWave/releases/latest">
+      <img src="https://img.shields.io/badge/Release-v1.1.0-e63462?style=for-the-badge" alt="Release v1.1.0" />
+    </a>
+    <a href="https://github.com/2039108952x-lab/DualWave/releases">
+      <img src="https://img.shields.io/github/downloads/2039108952x-lab/DualWave/total?style=for-the-badge&color=00b8e6" alt="Downloads" />
+    </a>
+    <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20Android%2010%2B-22c55e?style=for-the-badge" alt="Platforms" />
+    <img src="https://img.shields.io/badge/Audio-48kHz%2016--bit%20%2F%2024--bit%20PCM-f59e0b?style=for-the-badge" alt="Lossless Audio" />
+    <img src="https://img.shields.io/badge/License-AGPL--3.0-6366f1?style=for-the-badge" alt="AGPL-3.0" />
+  </p>
+
+  <br />
+  <img src="docs/assets/dualwave-demo.gif" alt="DualWave Demo — Dual-Mode Switch, Auto-Ducking & 1:1 FxSound 10-Band EQ" width="840" />
 </div>
 
 ---
 
-## ⚡ 立即下载（开箱即用 · v1.1.0 终版）
+## 🎯 Why DualWave?
 
-前往 [**GitHub Releases · v1.1.0**](https://github.com/2039108952x-lab/DualWave/releases/tag/v1.1.0) 直接下载已编译好的完整安装包，**无需配置任何开发环境**：
+Tired of taking off your PC gaming headset every time your phone rings or a voice message comes in — or paying **\$150–\$300** for a dual-wireless headset?
 
-| 平台 | 直接下载文件 | 使用方式 | 系统要求 |
+**DualWave** turns **any single-mode headset** (wired 3.5mm, USB, 2.4G dongle, or standard Bluetooth) into a seamless **bidirectional Windows + Android dual-mode audio hub** — completely free, local-network private, and open-source.
+
+| Feature | DualWave (Free & Open-Source) | Typical Dual-Wireless Headset | AudioRelay / SoundWire |
 | :--- | :--- | :--- | :--- |
-| **Windows 桌面端** | [**DualWave-v1.1.0-Windows-x64.zip**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.1.0/DualWave-v1.1.0-Windows-x64.zip) | 解压后直接双击运行 `dualwave-desktop.exe`（支持打开自动锁定虚拟扬声器 + 一键新增 WHQL 专属虚拟扬声器） | Windows 10 / 11 (64-bit) |
-| **Android 手机 / 平板端** | [**DualWave-v1.1.0-Android.apk**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.1.0/DualWave-v1.1.0-Android.apk) | 传到手机或平板直接安装（内置 `arm64-v8a` + `armeabi-v7a` 双架构与 16KB 页对齐） | Android 10+ (API 29+) |
-| **校验文件** | [**SHA256SUMS.txt**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.1.0/SHA256SUMS.txt) | 核对压缩包与 APK 完整性 | 全平台 |
-
-> **⚠️ 重要提醒**：如果你的耳机自带硬件双连接（蓝牙一拖二 / 2.4G+蓝牙同时连电脑和手机），请先**关闭耳机自带双连接并只连接一台设备**（连电脑或连手机均可），双设备切换与同时发声全部交由 DualWave 统一接管（首次打开软件也会有一次性提醒弹窗）。
-
----
-
-## 🚀 3 步快速上手
-
-1. **启动电脑端**：解压 `DualWave-v1.1.0-Windows-x64.zip`，双击运行 `dualwave-desktop.exe`，软件自动锁定虚拟扬声器（无独立虚拟扬声器时可点主界面或设置页「一键新增虚拟扬声器」安装官方 WHQL 签名驱动），再点击右上角 **「配对 / USB」** 展示二维码。
-2. **手机一扫秒连**：安装并打开手机/平板端 `DualWave`，点击顶部 **扫码图标** 对准电脑二维码（纯离线 CameraX + ZXing 识别，支持从相册选码、暗光补光灯，零 Google 服务依赖），自动完成 `X25519 + Ed25519` 加密握手并同步无损音频通道。
-3. **开启音频与双模切换**：
-   - **耳机插在电脑上（默认 · PC 做中枢）**：在手机端点击「开启音频发送」授权采集后，手机里的游戏、音乐、语音即可无损低延迟传至电脑耳机与电脑声音智能混音或自动抢占。
-   - **耳机插在手机上（手机做中枢）**：在任意一端点击切换为「耳机连手机（PC 发往安卓）」，电脑系统声音即可反向无损推流到手机耳机。
-   - **有线极限低延迟**：插上 USB 数据线并开启 USB 调试，在电脑端「配对 / USB」一键启用 **ADB 反向有线隧道**，彻底告别 Wi-Fi 抖动。
+| **Works with any existing headset** | ✅ Wired / USB / 2.4G / Bluetooth | ❌ Must buy new \$150+ hardware | ✅ |
+| **Bidirectional Hub (PC ↔ Phone)** | ✅ Switch hub role in 1 click | Hardware-fixed | Mostly one-way |
+| **Auto-Switch + Simultaneous Mix** | ✅ Both modes + 350ms anti-barge-in | Basic mix or call-only | ❌ Manual only |
+| **Smart Auto-Ducking** | ✅ Smoothly ducks PC game audio | ❌ Usually absent | ❌ |
+| **Built-in 1:1 FxSound DSP & EQ** | ✅ 5–31 band parametric EQ + 5 FX | ❌ Separate app needed | ❌ |
+| **Lossless 48kHz 24-bit PCM** | ✅ 4–5ms frames + E2E encrypted | Bluetooth SBC/AAC lossy | Paid Pro / lossy |
+| **Auto-Locked Virtual Speaker** | ✅ Mutes PC speakers cleanly (`v1.1.0`) | N/A | Manual setup |
 
 ---
 
-## ✨ 核心特性一览
+## ⚡ Quick Download (Pre-Built · v1.1.0)
 
-### 1. 双向可切换中枢 + 双模音频仲裁
-- **中枢角色自由互换**：耳机连 PC 则 PC 做混音中枢，耳机连手机/平板则移动端做混音中枢（移动端还支持**插拔耳机自动切换中枢角色**）。
-- **模式一：谁发声切谁（独占切换）**：
-  - 默认「后发声抢占 + `350 ms` 短提示音防抖 + 释放冷却 + 可选切走时自动暂停原设备」；
-  - 支持自由切换「先占先得（类 Sony / Bose 逻辑）」或「指定主设备优先」。
-- **模式二：双设备同时发声（实时混音）**：
-  - PC 与移动端独立音量推子（`0%–150%`）、独立静音与 25fps 实时电平条；
-  - 内置平滑 **智能闪避（Auto-Ducking）**：手机来消息/语音/短视频时自动柔和压低 PC 音量至设定比例（如 `30%`），结束发声后丝滑回升。
+Grab the ready-to-run binaries from [**GitHub Releases · v1.1.0**](https://github.com/2039108952x-lab/DualWave/releases/tag/v1.1.0) — **no build tools or account required**:
 
-### 2. 全链路无损低延迟音频引擎（彻底告别爆音与压缩音质）
-- **三档 MTU 安全无损传输（全部 `< 1200 B` 防 Wi-Fi IP 分片丢包）**：
+| Platform | Direct Download | How to Run | Requirement |
+| :--- | :--- | :--- | :--- |
+| **Windows Desktop** | [**DualWave-v1.1.0-Windows-x64.zip**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.1.0/DualWave-v1.1.0-Windows-x64.zip) | Unzip and run `dualwave-desktop.exe` (includes 1-click WHQL virtual speaker setup) | Windows 10 / 11 (64-bit) |
+| **Android Phone & Tablet** | [**DualWave-v1.1.0-Android.apk**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.1.0/DualWave-v1.1.0-Android.apk) | Install directly (`arm64-v8a` + `armeabi-v7a`, 16KB page aligned) | Android 10+ (API 29+) |
+| **Checksums** | [**SHA256SUMS.txt**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.1.0/SHA256SUMS.txt) | Verify ZIP & APK integrity | All |
 
-| 档位 | 编码格式 | 分包步长 | 单包大小 | 适用场景 |
+> **⚠️ Important Tip for Multipoint Headsets**: If your headset already has hardware dual-connection (Bluetooth multipoint or 2.4G + BT), **disable hardware multipoint and connect your headset to ONLY ONE device** (either PC or phone). Let DualWave handle all switching and mixing cleanly (the app also shows a one-time reminder on first launch).
+>
+> **Windows SmartScreen Note**: Since DualWave is an independent open-source project without a paid EV code-signing certificate, Windows may show *"Windows protected your PC"* on first launch — click **More info → Run anyway**, or build from source in 2 commands below.
+
+---
+
+## 🚀 3-Step Quick Start
+
+1. **Launch Desktop App**: Extract `DualWave-v1.1.0-Windows-x64.zip`, run `dualwave-desktop.exe` (auto-locks a virtual speaker; if none is installed, click **1-Click Add Virtual Speaker** for the Microsoft WHQL-signed driver), then click **Pair / USB** to display the QR code.
+2. **Instant Offline QR Pairing**: Open `DualWave` on Android, tap the top **Scan QR** icon (100% offline CameraX + ZXing, zero Google Play Services required) to complete an encrypted `X25519 + Ed25519` handshake automatically.
+3. **Enjoy Dual-Mode Audio**:
+   - **Headset on PC (Default — PC Hub)**: Tap **Start Sending Phone Audio** on Android to stream mobile calls, music, or games to your PC headset with live mixing or auto-switch.
+   - **Headset on Phone (Mobile Hub)**: Switch hub role in one click from either device to stream full Windows system audio losslessly to your phone headset — **while muting your PC speakers cleanly to 0 dB**.
+   - **Ultra-Stable USB Tunnel**: Plug in a USB cable with USB Debugging enabled and toggle **ADB Reverse USB Tunnel** in Desktop **Pair / USB** to bypass Wi-Fi jitter entirely.
+
+---
+
+## 🖼️ Interface Gallery
+
+<table>
+  <tr>
+    <td align="center" width="68%">
+      <img src="docs/assets/desktop-ui.png" alt="DualWave Desktop Pro UI" width="100%" />
+      <br /><sub><strong>Windows 11 Desktop Pro</strong> — Dual-Mode Switch, Live Mixer, Auto-Ducking, 5 FxSound Effects & 10-Band Parametric EQ</sub>
+    </td>
+    <td align="center" width="32%">
+      <img src="docs/assets/android-ui.png" alt="DualWave Android Phone UI" width="76%" />
+      <br /><sub><strong>Android Companion</strong> — USB/Wi-Fi 5ms Hub, Latency Tiers & Adaptive Tablet Dual-Pane</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## ✨ Core Features
+
+### 1. Bidirectional Hub & Dual-Mode Audio Arbiter
+- **Swap Hub Role Anytime**: Connect your headset to PC or Android — mobile even supports **auto-switching hub role on headset plug/unplug**.
+- **Mode 1 — Auto-Switch (Exclusive)**:
+  - Default *"Last Active Wins"* with **`350 ms` short-notification debounce**, release cooldown, and optional auto-pause of the background device;
+  - Also supports *"First Active Wins"* (Sony/Bose style) or *"Primary Device Priority"*.
+- **Mode 2 — Simultaneous Mix (Live Mixer)**:
+  - Independent `0%–150%` faders, per-channel mute, and 25fps real-time RMS level meters;
+  - Smooth **Auto-Ducking**: automatically lowers PC game volume (e.g. to `30%`) when phone audio arrives, and restores smoothly once it ends.
+
+### 2. End-to-End Encrypted Lossless Low-Latency Engine
+- **3 MTU-Safe Lossless Tiers** (every packet `< 1200 B` to avoid Wi-Fi IP fragmentation):
+
+| Tier | Format | Frame Size | Packet Size | Best For |
 | :--- | :--- | :--- | :--- | :--- |
-| **电竞 5ms · 16-bit 无损** | 48 kHz 立体声 16-bit PCM | `5 ms`（240 帧） | `1006 B` | FPS/音游极低延迟、USB 有线直连 |
-| **均衡 5ms · 无损抗抖动（默认）** | 48 kHz 立体声 16-bit PCM | `5 ms`（240 帧） | `1006 B` | 日常 5GHz Wi-Fi 兼顾无损与稳态抗抖动 |
-| **母带 4ms · 24-bit 无损** | 48 kHz 立体声 24-bit PCM | `4 ms`（192 帧） | `1198 B` | Hi-Fi 音乐监听，实测编解码 SNR > 130 dB |
+| **Esports 5ms · 16-bit Lossless** | 48 kHz Stereo 16-bit PCM | `5 ms` (240 frames) | `1006 B` | Competitive FPS / rhythm games & USB wired |
+| **Balanced 5ms · Anti-Jitter (Default)** | 48 kHz Stereo 16-bit PCM | `5 ms` (240 frames) | `1006 B` | Daily 5GHz Wi-Fi with jitter resilience |
+| **Mastering 4ms · 24-bit Lossless** | 48 kHz Stereo 24-bit PCM | `4 ms` (192 frames) | `1198 B` | Hi-Fi listening (verified codec SNR > 130 dB) |
 
-- **硬件时钟事件驱动渲染**：Windows 端采用 `AUDCLNT_STREAMFLAGS_EVENTCALLBACK` + `timeBeginPeriod(1)` 硬件节拍精准喂流、4 点 Catmull-Rom 立方插值重采样、连续样本级 `sample_fifo` 无缝混音与 Hann 窗镜像淡入淡出丢包补偿（PLC）；Android 端采用 **Google Oboe (AAudio)** 低延迟输出 + 5ms 采集对齐。
-- **端到端加密传输**：局域网 UDP 音频与 TCP 控制面均采用 **`X25519` 密钥交换 + `Ed25519` 身份签名 + `ChaCha20-Poly1305` AEAD 加密**，音频流与心跳流独立序号计数，恢复播放零伪丢包卡顿。
+- **Hardware-Clock Event-Driven Audio**: Windows `AUDCLNT_STREAMFLAGS_EVENTCALLBACK` WASAPI + `timeBeginPeriod(1)`, 4-point Catmull-Rom cubic resampling, sample-accurate FIFO mixer, Hann-windowed PLC; Android **Google Oboe (AAudio)** low-latency output + 5ms capture alignment.
+- **Zero Cloud, Full LAN Encryption**: `X25519` key exchange + `Ed25519` device authentication + `ChaCha20-Poly1305` AEAD encrypted UDP audio & TCP control.
 
-### 3. 1:1 FxSound 级内置跨平台 DSP 引擎
-- 共享 Rust 核心 `crates/dsp-engine` 完整实现：
-  - **5 / 10 / 15 / 20 / 31 段参量均衡器（EQ）** + 任意频点自定义（`20–20000 Hz`）+ 滤波器锐度 **Filter Q**；
-  - **5 项核心音效**：清晰度（Clarity）、环境空间（Ambience）、环绕声场（Surround）、动态增强（Dynamic Boost）、低音增强（Bass Boost）；
-  - **进阶母带控制**：主增益（Master Gain）、声道平衡（Balance）、自适应音量均衡（Volume Leveling）、10 段实时频谱可视化；
-  - **`.fac` v9 预设完整读写** + 一键导入已安装的 FxSound 预设 + **按耳机型号自动记忆绑定专属预设**；
-  - 关闭 DSP 电源支持 **0 延迟纯真 Bypass**，首次启动默认纯净平直 `Default` 预设无额外染色。
-- 与官方 [fxsound-app](https://github.com/fxsound2/fxsound-app) JS 引擎完成 **24 场景逐样本黄金比对**，实测最大绝对误差 **`max|err| = 0.000e+0`**。
+### 3. Built-in 1:1 FxSound Cross-Platform DSP Engine
+- Shared Rust `crates/dsp-engine` ported directly from official [fxsound-app](https://github.com/fxsound2/fxsound-app) (**24-scenario sample-by-sample golden test: `max|err| = 0.000e+0`**):
+  - **5 / 10 / 15 / 20 / 31-Band Parametric EQ** with custom frequencies (`20–20000 Hz`) & **Filter Q**;
+  - **5 Signature Effects**: Clarity, Ambience, Surround, Dynamic Boost, Bass Boost;
+  - **Mastering Controls**: Master Gain, Balance, Volume Leveling, 10-band live FFT spectrum, **`.fac` v9 preset import/export**, and **per-headphone auto-bound presets**;
+  - **Zero-latency true bypass** when DSP power is toggled off.
 
-### 4. 桌面端 & 移动端交互与系统深度集成
-- **Windows 桌面端**：
-  - **零延迟精密滑块 & 全参数键盘直输**：自定义指针捕获水平/垂直推子（按住 `Shift` 精细微调、滚轮步进、双击复位），所有数值徽章与 EQ 频率框均支持点击键盘直输；
-  - **Lite 紧凑条 / Pro 调音室双视图**、**开机自启（HKCU 无需管理员权限）**、关闭按钮自定义（最小化到托盘 / 退出 + 记住选择）、**重启自动记忆模式/档位/音量/预设**；
-  - **类 FxSound 虚拟扬声器自动锁定 + 一键新增**：打开软件自动将系统默认输出锁定到虚拟扬声器（支持 **DualWave 专属虚拟扬声器 / VB-Cable / 空闲 FxSound / Steam Streaming Speakers**），切换「耳机连电脑 ↔ 耳机连手机」全程不松锁——传手机时电脑物理扬声器 **0 dB 彻底静音**，电脑做中枢时全局生效 1:1 FxSound DSP，退出软件自动恢复原物理扬声器；同时内置 **「一键新增 DualWave 虚拟扬声器」**（微软 WHQL 正式签名，100% 兼容 Win11 安全启动）；
-  - **全局快捷键（40ms 双向界面同步）**：
-    - `Ctrl + Alt + M`：切换模式一（独占）⇄ 模式二（同时发声）
-    - `Ctrl + Alt + E`：快速开关 FxSound 内置 DSP 音效
-    - `Ctrl + Alt + S`：模式一下强制切换当前发声设备
-- **Android 手机 & 平板端**：
-  - **手机/平板全尺寸自适应 UI**：`< 600dp` 采用单手友好的底部导航栏，`\>= 600dp` 平板自动展开左侧 `NavigationRail` + 双栏工作台；支持 10 段竖向触控 EQ 推子架与点击弹出数字键盘输入；
-  - **后台保活套件**：`mediaPlayback | mediaProjection` 双类型前台服务（通知栏实时动态同步连接设备、传输方式与模式，支持通知栏一键切模式/断开）+ 下拉快捷设置磁贴（Quick Settings Tile）+ `WakeLock` + `WIFI_MODE_FULL_LOW_LATENCY` + `MulticastLock` + 活跃 `MediaSession` + 电池优化白名单与开机自启；
-  - **权限分级**：标准模式基于官方 `MediaProjection` 开箱即用；进阶设置可选 **Shizuku 增强模式**（免每次弹窗 `REMOTE_SUBMIX` 5ms 高优采集）；
-  - **双端统一外观系统**：默认「声学工作室」视觉 + 「极简柔雾 / 硬核控制台」三套风格可选，跟随系统/深色/浅色主题且 Android 状态栏/导航栏自动反色适配。
+### 4. Native Desktop & Android Polish
+- **Windows Desktop (Tauri 2 + Rust + React 19)**:
+  - **Auto-Locked Virtual Speaker (`v1.1.0`)**: Automatically locks system default output to a virtual speaker (`DualWave Virtual Speaker / VB-Cable / idle FxSound / Steam Streaming Speakers`) across Hub ↔ Source switching — **0 dB muted PC speakers when streaming to phone**, global FxSound DSP when on PC, and auto-restores your original speaker on exit;
+  - **Lite Compact Bar / Pro Studio Views**, precision sliders (`Shift` fine-tune, scroll-step, click-to-type exact values), HKCU auto-start (no UAC needed), session persistence, and **global hotkeys** (`Ctrl+Alt+M` Mode, `Ctrl+Alt+E` DSP, `Ctrl+Alt+S` Force Switch).
+- **Android Phone & Tablet (Kotlin + Jetpack Compose + C++ Oboe)**:
+  - Responsive Phone BottomNav (`< 600dp`) & Tablet `NavigationRail` + Two-Pane Studio (`>= 600dp`);
+  - Background keep-alive suite: `mediaPlayback | mediaProjection` foreground service with live action notification, Quick Settings Tile, `WakeLock`, `WIFI_MODE_FULL_LOW_LATENCY`, active `MediaSession`;
+  - Standard plug-and-play `MediaProjection` capture + optional **Shizuku Enhanced Mode** (`REMOTE_SUBMIX` 5ms capture without repeated consent dialogs).
 
 ---
 
-## 🏗️ 工程架构与目录说明
+## 🏗️ Architecture
 
 ```text
 DualWave/
-├── crates/                     # 跨平台共享 Rust 核心（Windows & Android 共用同一套引擎）
-│   ├── dsp-engine/             # 1:1 FxSound DSP 引擎、10 段频谱、.fac v9 读写、24 场景黄金测试
-│   ├── protocol/               # 多设备加密帧（PCM16 / PCM24 / ADPCM）、X25519+Ed25519 握手与控制信令
-│   ├── audio-mixer/            # 双模仲裁状态机、连续样本 FIFO、20ms 淡入淡出、交叉淡化 PLC、Auto-Ducking
-│   ├── transport/              # 局域网广播发现、TCP 控制、UDP ChaCha20 加密音频、USB ADB 反向隧道
-│   ├── win-audio/              # Windows 事件驱动 WASAPI 引擎、Catmull-Rom 重采样、双轨会话控音、热插拔
-│   └── ffi-bridge/             # 零 GC C-ABI 跨端桥接（编译为 Android arm64-v8a / armeabi-v7a .so）
+├── crates/                     # Shared Rust audio & networking core (Windows & Android)
+│   ├── dsp-engine/             # 1:1 FxSound DSP, 10-band FFT spectrum, .fac v9 presets, golden tests
+│   ├── protocol/               # PCM16 / PCM24 / ADPCM framing, X25519+Ed25519 handshake & control
+│   ├── audio-mixer/            # Dual-mode arbiter FSM, continuous sample FIFO, PLC, Auto-Ducking
+│   ├── transport/              # LAN discovery, TCP control, ChaCha20 UDP audio, USB ADB reverse
+│   ├── win-audio/              # Event-driven WASAPI engine, Catmull-Rom resampler, virtual speaker lock
+│   └── ffi-bridge/             # Zero-GC C-ABI bridge (compiled to Android arm64-v8a / armeabi-v7a .so)
 ├── apps/
-│   ├── desktop/                # Windows Tauri 2 桌面端（Rust 后端 + React 19 / TypeScript / Vite UI）
-│   └── android/                # Android 原生应用（Kotlin + Jetpack Compose + C++ Oboe + CameraX + ZXing + Shizuku）
+│   ├── desktop/                # Windows Tauri 2 desktop app (Rust + React 19 / TypeScript / Vite)
+│   └── android/                # Native Android app (Kotlin + Jetpack Compose + C++ Oboe + CameraX + Shizuku)
 └── scripts/
-    └── build-android-rust.ps1  # 一键交叉编译 Android 双 ABI Rust 原生库
+    └── build-android-rust.ps1  # One-click dual-ABI Android Rust cross-compilation
 ```
 
 ---
 
-## 🛠️ 从源码构建（开发者指南）
+## 🛠️ Build From Source
 
-### 环境要求
-- **Rust**：`1.85+`（Windows 桌面端需要 GNU 或 MSVC 工具链；Android 需额外安装 `aarch64-linux-android` 与 `armv7-linux-androideabi` target）
-- **Node.js**：`20+`（构建桌面端 React UI）
-- **JDK 17 / 21 + Android SDK (API 35) + NDK 27 + CMake 3.22.1**（构建 Android 端）
+### Prerequisites
+- **Rust** `1.85+` (with `aarch64-linux-android` & `armv7-linux-androideabi` targets for Android)
+- **Node.js** `20+`
+- **JDK 17/21 + Android SDK (API 35) + NDK 27 + CMake 3.22.1** (for Android)
 
-### 1. 运行 Rust 核心单元测试（17 项核心测试）
 ```powershell
+# 1. Run core Rust workspace tests (17 test suites including 24-scenario FxSound golden parity)
 cargo test --workspace --exclude dualwave-desktop
-```
 
-### 2. 编译 Windows 桌面端（Tauri 2 Release）
-```powershell
+# 2. Build Windows Desktop Release (Tauri 2)
 npm.cmd --prefix apps/desktop/ui install
 npm.cmd --prefix apps/desktop/ui run build
 cargo build --release -p dualwave-desktop
-# 输出位置：target/release/dualwave-desktop.exe（build.rs 自动复制同目录 WebView2Loader.dll）
-.\target\release\dualwave-desktop.exe --status
-```
 
-### 3. 编译 Android 端（Rust `.so` + C++ Oboe + APK）
-```powershell
-# 第一步：交叉编译 arm64-v8a 与 armeabi-v7a 的 libdualwave_ffi.so 并放入 jniLibs
+# 3. Build Android Dual-ABI Rust FFI + APK
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-android-rust.ps1
-
-# 第二步：运行单元测试并打包 APK
 .\apps\android\gradlew.bat -p apps\android testDebugUnitTest assembleDebug --no-daemon
-# 输出位置：apps/android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
 ---
 
-## ❓ 常见问题（FAQ）
+## ❓ FAQ
 
 <details>
-<summary><strong>1. 局域网连不上或扫码提示超时？</strong></summary>
+<summary><strong>1. LAN pairing times out or devices cannot discover each other?</strong></summary>
 
-- 请确认电脑和手机接入的是**同一个路由器局域网**（关闭路由器的「AP 隔离 / 访客网络隔离」）。
-- 首次启动 Windows 桌面端时，若系统弹出 Windows Defender 防火墙提示，请勾选「专用网络」并允许 `dualwave-desktop.exe` 通过（默认端口 TCP `47881` / UDP `47882` & `47880`）。
-- 也可插上 USB 数据线开启 USB 调试，改用零网络依赖的 **USB 有线隧道**。
+- Ensure PC and phone are on the **same local router subnet** (disable AP Isolation / Guest Wi-Fi isolation).
+- Allow `dualwave-desktop.exe` through Windows Defender Firewall on Private networks (default ports: TCP `47881`, UDP `47882` & `47880`).
+- Or simply connect via USB cable with USB Debugging enabled for zero-network **USB Wired Tunnel**.
 </details>
 
 <details>
-<summary><strong>2. 电脑同时安装了原版 FxSound 会冲突吗？</strong></summary>
+<summary><strong>2. Does it conflict with an existing FxSound installation?</strong></summary>
 
-- 不会。DualWave 内置冲突检测：检测到原版 `FxSound.exe` 运行时自动切入**免驱会话控音模式**；退出原版 FxSound 后可在主界面一键勾选「优先虚拟声卡」完整接管全局音频管道。
+- No. DualWave detects running `FxSound.exe` automatically and switches to conflict-free session audio mode; once standalone FxSound is closed, DualWave can take over the full virtual speaker pipeline cleanly.
 </details>
 
 <details>
-<summary><strong>3. 手机锁屏或切后台后声音中断怎么处理？</strong></summary>
+<summary><strong>3. Android audio pauses when the screen locks?</strong></summary>
 
-- 在手机端「设置 → 后台保活与唤醒」中一键开启 **忽略电池优化（白名单）** 并保持「低延迟保活锁（WakeLock + Wi-Fi 锁 + MediaSession）」开启；国产系统（OriginOS / MIUI / ColorOS / HarmonyOS）建议在系统多任务界面为 DualWave 加锁并设为「允许后台高耗电 / 自启动」。
+- Open **Settings → Background Keep-Alive** inside the Android app, enable **Ignore Battery Optimizations**, and lock DualWave in your device's Recent Apps switcher (especially on MIUI / HyperOS / ColorOS / OriginOS / HarmonyOS).
 </details>
 
 <details>
-<summary><strong>4. 二期规划（Roadmap）</strong></summary>
+<summary><strong>4. Roadmap</strong></summary>
 
-- 协议帧头已预留 `FLAG_UPLINK_MIC` 位，后续将支持**跨设备双向麦克风上行**（耳机连手机时给电脑当虚拟麦 / 耳机连电脑时给手机语音通话）以及多端群控能力。
+- `FLAG_UPLINK_MIC` is already reserved in the wire protocol header for upcoming **bidirectional microphone uplink** (use your phone headset mic on PC, or PC headset mic for phone calls) and multi-device orchestration.
 </details>
 
 ---
 
-## 📄 开源许可
+## 📄 License
 
-本项目因 `crates/dsp-engine` 1:1 移植自官方 [fxsound-app](https://github.com/fxsound2/fxsound-app)，遵循 **GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)** 开源协议，详见 [LICENSE](LICENSE)。
+Because `crates/dsp-engine` is a 1:1 port of the official [fxsound-app](https://github.com/fxsound2/fxsound-app) DSP engine, DualWave is licensed under the **GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)**. See [LICENSE](LICENSE) for full details.
+
+---
+
+<div align="center">
+  <sub>If DualWave saved you from buying a new dual-mode headset, consider giving it a ⭐ Star on GitHub!</sub>
+</div>
