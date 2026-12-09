@@ -31,7 +31,7 @@ mod win_driver {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use windows::core::{GUID, PCSTR, PCWSTR, PROPVARIANT};
+    use windows::core::{GUID, HRESULT, PCSTR, PCWSTR, PROPVARIANT};
     use windows::Win32::Devices::DeviceAndDriverInstallation::{
         SetupDiCallClassInstaller, SetupDiCreateDeviceInfoList, SetupDiCreateDeviceInfoW,
         SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDevsW,
@@ -44,32 +44,61 @@ mod win_driver {
         CloseHandle, FreeLibrary, GetLastError, BOOL, ERROR_CANCELLED, HWND, WAIT_OBJECT_0,
     };
     use windows::Win32::Media::Audio::{
-        eRender, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+        eRender, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE,
     };
-    use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoTaskMemFree, CLSCTX_ALL, STGM_READ, STGM_READWRITE,
+        CoCreateInstance, CLSCTX_ALL, STGM_READ, STGM_READWRITE,
     };
     use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_SET_VALUE,
+        REG_SZ,
+    };
     use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
     use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
-    use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
     use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
     use crate::device_manager::{
-        classify_virtual_device, enumerate_render_devices, is_fxsound_process_running,
-        pick_default_real_device, set_default_playback_device, ComGuard, VirtualDeviceKind,
+        classify_virtual_device_ex, enumerate_render_devices, is_fxsound_process_running,
+        pick_default_real_device, propvariant_vt, read_endpoint_interface_name, read_prop_string,
+        set_default_playback_device, ComGuard, VirtualDeviceKind, PKEY_DEVICE_DEVICE_DESC,
+        VT_LPWSTR_RAW,
     };
 
     const HWID_ROOT_FXVAD: &str = "Root\\FXVAD";
     const INSTALLFLAG_FORCE: u32 = 0x0000_0001;
 
-    // PKEY_Device_DeviceDesc = {a45c254e-df1c-4efd-8020-67d146a850e0}, pid 2
-    // This is the exact property `mmsys.cpl` edits when renaming a playback device!
-    const PKEY_DEVICE_DEVICE_DESC: PROPERTYKEY = PROPERTYKEY {
-        fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
-        pid: 2,
-    };
+    #[link(name = "propsys")]
+    extern "system" {
+        fn PropVariantChangeType(
+            ppropvar_dest: *mut PROPVARIANT,
+            propvar_src: *const PROPVARIANT,
+            flags: i32,
+            vt: u16,
+        ) -> HRESULT;
+    }
+
+    /// Constructs a `PROPVARIANT` strictly holding `VT_LPWSTR` (`vt = 31`), which Windows
+    /// `MMDevice` `IPropertyStore::SetValue` persists as `REG_SZ`.
+    /// Note: `windows_core::PROPVARIANT::from(&str)` produces `VT_BSTR` (`vt = 8`), which
+    /// `MMDevApi` writes as `REG_BINARY` and causes `PKEY_Device_FriendlyName` to become blank `""`.
+    pub(super) fn propvariant_from_lpwstr(s: &str) -> Result<PROPVARIANT, DeviceError> {
+        let src = PROPVARIANT::from(s);
+        let mut dst = PROPVARIANT::default();
+        let hr = unsafe { PropVariantChangeType(&mut dst, &src, 0, VT_LPWSTR_RAW) };
+        if hr.is_err() {
+            return Err(DeviceError::Win32(format!(
+                "PropVariantChangeType(VT_LPWSTR) 失败: {hr:?}"
+            )));
+        }
+        if propvariant_vt(&dst) != VT_LPWSTR_RAW {
+            return Err(DeviceError::Win32(format!(
+                "PROPVARIANT 类型异常: expected VT_LPWSTR (31), got {}",
+                propvariant_vt(&dst)
+            )));
+        }
+        Ok(dst)
+    }
 
     type UpdateDriverFn = unsafe extern "system" fn(
         hwnd_parent: HWND,
@@ -245,16 +274,78 @@ mod win_driver {
         }
     }
 
-    /// Best-effort rename of the `FxSound Audio Enhancer` virtual speaker endpoint description
-    /// to `DualWave 虚拟扬声器` using Windows Core Audio `IPropertyStore::SetValue(PKEY_Device_DeviceDesc)`.
+    /// Overwrites `{a45c254e-df1c-4efd-8020-67d146a850e0},2` (`PKEY_Device_DeviceDesc`) as `REG_SZ`
+    /// using only `KEY_SET_VALUE` (granted to `BUILTIN\Administrators` on `MMDevices\...\Properties`),
+    /// healing legacy `REG_BINARY` (`VT_BSTR`) values if `IPropertyStore` keeps the old type.
+    unsafe fn write_endpoint_desc_reg_sz(endpoint_id: &str, label: &str) -> bool {
+        let Some(guid) = endpoint_id.split('.').last() else {
+            return false;
+        };
+        if !(guid.starts_with('{') && guid.ends_with('}')) {
+            return false;
+        }
+        let subkey = format!(
+            "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render\\{guid}\\Properties"
+        );
+        let subkey_w = to_wide_z(&subkey);
+        let val_name_w = to_wide_z("{a45c254e-df1c-4efd-8020-67d146a850e0},2");
+        let data_w = to_wide_z(label);
+        let data_bytes =
+            std::slice::from_raw_parts(data_w.as_ptr() as *const u8, data_w.len() * 2);
+
+        let mut hkey = HKEY::default();
+        if RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(subkey_w.as_ptr()),
+            0,
+            KEY_SET_VALUE,
+            &mut hkey,
+        )
+        .is_err()
+        {
+            return false;
+        }
+        let ok = RegSetValueExW(
+            hkey,
+            PCWSTR(val_name_w.as_ptr()),
+            0,
+            REG_SZ,
+            Some(data_bytes),
+        )
+        .is_ok();
+        let _ = RegCloseKey(hkey);
+        ok
+    }
+
+    unsafe fn verify_endpoint_label(dev: &windows::Win32::Media::Audio::IMMDevice) -> bool {
+        let Ok(verify_store) = dev.OpenPropertyStore(STGM_READ) else {
+            return false;
+        };
+        let new_friendly = read_prop_string(&verify_store, &PKEY_Device_FriendlyName);
+        let new_vt = verify_store
+            .GetValue(&PKEY_DEVICE_DEVICE_DESC)
+            .map(|p| propvariant_vt(&p))
+            .unwrap_or(0);
+        new_vt == VT_LPWSTR_RAW && !new_friendly.trim().is_empty()
+    }
+
+    /// Renames (or repairs a corrupted blank) `FxSound Audio Enhancer` virtual speaker endpoint
+    /// description to `DualWave 虚拟扬声器` using strict `VT_LPWSTR` (`REG_SZ`).
+    /// Matches by BOTH `PKEY_Device_FriendlyName` and adapter interface name so previously
+    /// blanked v1.2.2 endpoints are located and healed cleanly, then verifies via read-back.
     unsafe fn label_fxvad_endpoint_dualwave() -> bool {
+        let Ok(val) = propvariant_from_lpwstr(DUALWAVE_SPEAKER_LABEL) else {
+            return false;
+        };
         let _com = ComGuard::init_mta();
         let Ok(enumerator) =
             CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
         else {
             return false;
         };
-        let Ok(collection) = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else {
+        // DEVICE_STATE_ACTIVE (1) | DEVICE_STATE_DISABLED (2) so even a disabled blank endpoint is repaired.
+        let Ok(collection) = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE(0x0000_0003))
+        else {
             return false;
         };
         let count = collection.GetCount().unwrap_or(0);
@@ -264,41 +355,103 @@ mod win_driver {
             let Ok(dev) = collection.Item(i) else {
                 continue;
             };
-            let friendly = match dev.OpenPropertyStore(STGM_READ) {
-                Ok(store) => match store.GetValue(&PKEY_Device_FriendlyName) {
-                    Ok(prop) => match PropVariantToStringAlloc(&prop) {
-                        Ok(pw) => {
-                            let s = pw.to_string().unwrap_or_default();
-                            CoTaskMemFree(Some(pw.0 as *const _));
-                            s
-                        }
-                        Err(_) => continue,
-                    },
-                    Err(_) => continue,
-                },
+            let endpoint_id = dev
+                .GetId()
+                .ok()
+                .map(|pw| {
+                    let s = pw.to_string().unwrap_or_default();
+                    windows::Win32::System::Com::CoTaskMemFree(Some(pw.0 as *const _));
+                    s
+                })
+                .unwrap_or_default();
+            let (friendly, iface, existing_desc_vt) = match dev.OpenPropertyStore(STGM_READ) {
+                Ok(store) => {
+                    let f = read_prop_string(&store, &PKEY_Device_FriendlyName);
+                    let ifc = read_endpoint_interface_name(&store);
+                    let vt = store
+                        .GetValue(&PKEY_DEVICE_DEVICE_DESC)
+                        .map(|p| propvariant_vt(&p))
+                        .unwrap_or(0);
+                    (f, ifc, vt)
+                }
                 Err(_) => continue,
             };
-            let lower = friendly.to_ascii_lowercase();
-            if lower.contains("fxsound") || lower.contains("dualwave") {
-                if let Ok(rw_store) = dev.OpenPropertyStore(STGM_READWRITE) {
-                    let val = PROPVARIANT::from(DUALWAVE_SPEAKER_LABEL);
-                    if rw_store.SetValue(&PKEY_DEVICE_DEVICE_DESC, &val).is_ok()
-                        && rw_store.Commit().is_ok()
-                    {
+            let is_fxvad = matches!(
+                classify_virtual_device_ex(&friendly, &iface),
+                Some(VirtualDeviceKind::DualWaveVirtual | VirtualDeviceKind::FxSoundVirtual)
+            );
+            if !is_fxvad {
+                continue;
+            }
+            if existing_desc_vt == VT_LPWSTR_RAW
+                && !friendly.trim().is_empty()
+                && friendly.to_ascii_lowercase().contains("dualwave")
+            {
+                renamed = true;
+                continue;
+            }
+            // Primary path: direct `VT_LPWSTR` write via official Core Audio `IPropertyStore`.
+            // Note: `BUILTIN\Administrators` has `SetValue` (not `Delete`) on `MMDevices\Properties`,
+            // so write `VT_LPWSTR` directly first without requiring value deletion.
+            if let Ok(rw_store) = dev.OpenPropertyStore(STGM_READWRITE) {
+                let wrote = rw_store.SetValue(&PKEY_DEVICE_DEVICE_DESC, &val).is_ok()
+                    && rw_store.Commit().is_ok();
+                drop(rw_store);
+                if wrote {
+                    thread::sleep(Duration::from_millis(60));
+                    if verify_endpoint_label(&dev) {
                         renamed = true;
+                        continue;
                     }
+                }
+            }
+            // Fallback path: write `REG_SZ` directly via `RegSetValueExW` (`KEY_SET_VALUE`) to
+            // atomically replace any legacy `REG_BINARY` (`VT_BSTR`) value written by v1.2.2,
+            // then trigger an `IPropertyStore::Commit()` so Audiosrv broadcasts the label update.
+            if !endpoint_id.is_empty()
+                && write_endpoint_desc_reg_sz(&endpoint_id, DUALWAVE_SPEAKER_LABEL)
+            {
+                if let Ok(rw_store) = dev.OpenPropertyStore(STGM_READWRITE) {
+                    let _ = rw_store.SetValue(&PKEY_DEVICE_DEVICE_DESC, &val);
+                    let _ = rw_store.Commit();
+                }
+                thread::sleep(Duration::from_millis(60));
+                if verify_endpoint_label(&dev) {
+                    renamed = true;
                 }
             }
         }
         renamed
     }
 
-    /// Installs the embedded WHQL-signed virtual speaker driver directly (MUST be run elevated!).
+    fn has_active_fxvad_endpoint() -> bool {
+        enumerate_render_devices().is_ok_and(|devs| {
+            devs.iter().any(|d| {
+                matches!(
+                    d.virtual_kind,
+                    Some(VirtualDeviceKind::DualWaveVirtual | VirtualDeviceKind::FxSoundVirtual)
+                )
+            })
+        })
+    }
+
+    /// Installs (or repairs the display label of) the embedded WHQL-signed virtual speaker driver
+    /// directly (MUST be run elevated!).
     pub fn install_embedded_virtual_speaker_elevated() -> Result<String, DeviceError> {
         if is_fxsound_process_running() {
             return Err(DeviceError::Win32(
                 "检测到原版 FxSound.exe 正在运行，请先退出原版 FxSound 再安装虚拟扬声器。".into(),
             ));
+        }
+
+        unsafe {
+            // Fast-path repair: if the WHQL driver node & active endpoint already exist
+            // (e.g. healing v1.2.2's blank VT_BSTR name), repair the endpoint label in <100ms
+            // without bouncing the PnP driver.
+            if has_fxvad_devnode() && has_active_fxvad_endpoint() && label_fxvad_endpoint_dualwave()
+            {
+                return Ok("已修复并锁定「DualWave 虚拟扬声器」（内置 WHQL 签名）！".into());
+            }
         }
 
         let stage_dir = resolve_driver_stage_dir();
@@ -377,17 +530,9 @@ mod win_driver {
             let deadline = Instant::now() + Duration::from_secs(6);
             let mut endpoint_ready = false;
             while Instant::now() < deadline {
-                if let Ok(devs) = enumerate_render_devices() {
-                    if devs.iter().any(|d| {
-                        matches!(
-                            classify_virtual_device(&d.friendly_name),
-                            Some(VirtualDeviceKind::DualWaveVirtual)
-                                | Some(VirtualDeviceKind::FxSoundVirtual)
-                        )
-                    }) {
-                        endpoint_ready = true;
-                        break;
-                    }
+                if has_active_fxvad_endpoint() {
+                    endpoint_ready = true;
+                    break;
                 }
                 thread::sleep(Duration::from_millis(300));
             }
@@ -508,7 +653,12 @@ mod win_driver {
                         return Ok(ok_msg.to_string());
                     }
                     if let Some(err_msg) = trimmed.strip_prefix("ERR:") {
-                        return Err(DeviceError::Win32(err_msg.to_string()));
+                        let clean = err_msg
+                            .trim()
+                            .strip_prefix("Windows COM/Audio error:")
+                            .map(str::trim)
+                            .unwrap_or(err_msg.trim());
+                        return Err(DeviceError::Win32(clean.to_string()));
                     }
                 }
                 if wait != WAIT_OBJECT_0 || exit_code != 0 {
@@ -531,8 +681,54 @@ pub use win_driver::{
 
 #[cfg(all(test, windows, target_arch = "x86_64"))]
 mod tests {
-    use super::win_driver::{describe_setupapi_error, normalize_inf_crlf};
+    use super::win_driver::{
+        describe_setupapi_error, normalize_inf_crlf, propvariant_from_lpwstr,
+    };
     use super::*;
+    use crate::device_manager::{classify_virtual_device_ex, propvariant_vt, VirtualDeviceKind, VT_LPWSTR_RAW};
+
+    #[test]
+    fn label_propvariant_is_strictly_vt_lpwstr_not_bstr() {
+        use windows::Win32::System::Com::CoTaskMemFree;
+        use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
+
+        // Contrast: `PROPVARIANT::from(&str)` in windows-core 0.58 yields VT_BSTR (8),
+        // which Windows MMDevices writes as REG_BINARY and renders as a blank speaker name!
+        let bstr_pv = windows::core::PROPVARIANT::from(DUALWAVE_SPEAKER_LABEL);
+        assert_eq!(propvariant_vt(&bstr_pv), 8);
+
+        let pv = propvariant_from_lpwstr(DUALWAVE_SPEAKER_LABEL)
+            .expect("propvariant_from_lpwstr must succeed");
+        assert_eq!(propvariant_vt(&pv), VT_LPWSTR_RAW);
+
+        let roundtrip = unsafe {
+            let pw = PropVariantToStringAlloc(&pv).expect("PropVariantToStringAlloc");
+            let s = pw.to_string().expect("utf16 decode");
+            CoTaskMemFree(Some(pw.0 as *const _));
+            s
+        };
+        assert_eq!(roundtrip, DUALWAVE_SPEAKER_LABEL);
+    }
+
+    #[test]
+    fn blank_friendly_name_still_classifies_via_interface_name() {
+        assert_eq!(
+            classify_virtual_device_ex("", "FxSound Audio Enhancer"),
+            Some(VirtualDeviceKind::FxSoundVirtual)
+        );
+        assert_eq!(
+            classify_virtual_device_ex("   ", "VB-Audio Virtual Cable"),
+            Some(VirtualDeviceKind::VbCable)
+        );
+        assert_eq!(
+            classify_virtual_device_ex("DualWave 虚拟扬声器 (FxSound Audio Enhancer)", "FxSound Audio Enhancer"),
+            Some(VirtualDeviceKind::DualWaveVirtual)
+        );
+        assert_eq!(
+            classify_virtual_device_ex("", "Steam Streaming Speakers"),
+            None
+        );
+    }
 
     #[test]
     fn staged_inf_is_always_crlf_exact_for_microsoft_catalog() {

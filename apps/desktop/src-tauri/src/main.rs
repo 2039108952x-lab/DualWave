@@ -414,10 +414,13 @@ fn main() {
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_millis(650));
                     if st_auto.should_auto_install_virtual_speaker() {
-                        let _ = app_handle.emit(
-                            "dualwave://driver-notice",
-                            "首次启动正在自动新增内置 WHQL「DualWave 虚拟扬声器」，请在系统弹窗点击「是」…",
-                        );
+                        let repairing = st_auto.needs_virtual_speaker_label_repair();
+                        let prompt = if repairing {
+                            "检测到旧版虚拟扬声器名称为空白，正在自动修复为「DualWave 虚拟扬声器」，请在系统弹窗点击「是」…"
+                        } else {
+                            "首次启动正在自动新增内置 WHQL「DualWave 虚拟扬声器」，请在系统弹窗点击「是」…"
+                        };
+                        let _ = app_handle.emit("dualwave://driver-notice", prompt);
                         match st_auto.install_virtual_speaker(true) {
                             Ok((msg, _)) => {
                                 let _ = app_handle.emit("dualwave://driver-notice", msg);

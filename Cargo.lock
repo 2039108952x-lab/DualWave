@@ -219,7 +219,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "audio-mixer"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "dsp-engine",
  "protocol",
@@ -930,7 +930,7 @@ dependencies = [
 
 [[package]]
 name = "dsp-engine"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -954,7 +954,7 @@ dependencies = [
 
 [[package]]
 name = "dualwave-desktop"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "audio-mixer",
  "dsp-engine",
@@ -1119,7 +1119,7 @@ dependencies = [
 
 [[package]]
 name = "ffi-bridge"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "audio-mixer",
  "dsp-engine",
@@ -2891,7 +2891,7 @@ dependencies = [
 
 [[package]]
 name = "protocol"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",
@@ -4193,7 +4193,7 @@ dependencies = [
 
 [[package]]
 name = "transport"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "hex",
  "parking_lot",
@@ -4574,7 +4574,7 @@ dependencies = [
 
 [[package]]
 name = "win-audio"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "audio-mixer",
  "dsp-engine",

@@ -9,10 +9,10 @@ pub mod session_control;
 pub mod virtual_driver;
 
 pub use device_manager::{
-    classify_virtual_device, enumerate_render_devices, is_fxsound_process_running,
-    pick_best_virtual_device, pick_best_virtual_device_with_pref, pick_default_real_device,
-    set_default_playback_device, AudioDeviceInfo, DefaultDeviceGuard, DeviceError,
-    VirtualDeviceKind,
+    classify_virtual_device, classify_virtual_device_ex, enumerate_render_devices,
+    has_corrupt_virtual_speaker_label, is_fxsound_process_running, pick_best_virtual_device,
+    pick_best_virtual_device_with_pref, pick_default_real_device, set_default_playback_device,
+    AudioDeviceInfo, DefaultDeviceGuard, DeviceError, VirtualDeviceKind,
 };
 pub use engine::{WinAudioEngine, WinAudioStatus, WinEngineTrack, INTERNAL_SAMPLE_RATE};
 pub use media_control::send_media_play_pause_key;

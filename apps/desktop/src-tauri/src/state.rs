@@ -27,9 +27,9 @@ use transport::{
 };
 use crate::prefs::{set_windows_autostart, AppPreferences, CloseAction};
 use win_audio::{
-    enumerate_render_devices, invoke_self_elevated_driver_action, is_fxsound_process_running,
-    pick_best_virtual_device, send_media_play_pause_key, AudioDeviceInfo, WinAudioEngine,
-    WinAudioStatus, WinEngineTrack,
+    enumerate_render_devices, has_corrupt_virtual_speaker_label,
+    invoke_self_elevated_driver_action, is_fxsound_process_running, pick_best_virtual_device,
+    send_media_play_pause_key, AudioDeviceInfo, WinAudioEngine, WinAudioStatus, WinEngineTrack,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -954,10 +954,17 @@ impl AppState {
         if is_fxsound_process_running() {
             return false;
         }
+        if has_corrupt_virtual_speaker_label() {
+            return true;
+        }
         match enumerate_render_devices() {
             Ok(devs) => pick_best_virtual_device(&devs).is_none(),
             Err(_) => false,
         }
+    }
+
+    pub fn needs_virtual_speaker_label_repair(&self) -> bool {
+        !is_fxsound_process_running() && has_corrupt_virtual_speaker_label()
     }
 
     pub fn install_virtual_speaker(&self, from_auto_launch: bool) -> Result<(String, AppSnapshot), String> {

@@ -39,19 +39,32 @@ impl AudioDeviceInfo {
 }
 
 pub fn classify_virtual_device(friendly_name: &str) -> Option<VirtualDeviceKind> {
-    let lower = friendly_name.to_ascii_lowercase();
-    if lower.contains("dualwave") {
-        Some(VirtualDeviceKind::DualWaveVirtual)
-    } else if lower.contains("fxsound audio enhancer")
-        || lower.contains("fxsound speakers")
-        || lower.contains("dfx audio enhancer")
-    {
-        Some(VirtualDeviceKind::FxSoundVirtual)
-    } else if lower.contains("cable input") || lower.contains("vb-audio virtual cable") {
-        Some(VirtualDeviceKind::VbCable)
-    } else {
-        None
-    }
+    classify_virtual_device_ex(friendly_name, "")
+}
+
+/// Classifies a render endpoint using both its composed `PKEY_Device_FriendlyName` and its
+/// adapter/interface name (`{b3f8fa53-0004-438e-9003-51a46e139bfc},6` / `DeviceInterface_FriendlyName`),
+/// so an endpoint with a blank or custom-renamed `DeviceDesc` is still reliably detected.
+pub fn classify_virtual_device_ex(
+    friendly_name: &str,
+    interface_name: &str,
+) -> Option<VirtualDeviceKind> {
+    let check = |text: &str| -> Option<VirtualDeviceKind> {
+        let lower = text.to_ascii_lowercase();
+        if lower.contains("dualwave") {
+            Some(VirtualDeviceKind::DualWaveVirtual)
+        } else if lower.contains("fxsound audio enhancer")
+            || lower.contains("fxsound speakers")
+            || lower.contains("dfx audio enhancer")
+        {
+            Some(VirtualDeviceKind::FxSoundVirtual)
+        } else if lower.contains("cable input") || lower.contains("vb-audio virtual cable") {
+            Some(VirtualDeviceKind::VbCable)
+        } else {
+            None
+        }
+    };
+    check(friendly_name).or_else(|| check(interface_name))
 }
 
 /// Checks if original `FxSound.exe` is currently running so DualWave never contends for `fxvad.sys`.
@@ -104,8 +117,10 @@ mod win_impl {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
-    use windows::core::{implement, GUID, HRESULT, PCWSTR, PWSTR};
-    use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+    use windows::core::{implement, GUID, HRESULT, PCWSTR, PROPVARIANT, PWSTR};
+    use windows::Win32::Devices::FunctionDiscovery::{
+        PKEY_DeviceInterface_FriendlyName, PKEY_Device_FriendlyName,
+    };
     use windows::Win32::Media::Audio::{
         eCommunications, eConsole, eMultimedia, eRender, EDataFlow, ERole, IMMDevice,
         IMMDeviceEnumerator, IMMNotificationClient, IMMNotificationClient_Impl, MMDeviceEnumerator,
@@ -116,7 +131,44 @@ mod win_impl {
         CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
         COINIT_MULTITHREADED, STGM_READ,
     };
-    use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
+    use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, PROPERTYKEY};
+
+    // PKEY_Device_DeviceDesc = {a45c254e-df1c-4efd-8020-67d146a850e0}, pid 2
+    pub(crate) const PKEY_DEVICE_DEVICE_DESC: PROPERTYKEY = PROPERTYKEY {
+        fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
+        pid: 2,
+    };
+
+    // Endpoint adapter friendly name stored in MMDevices\Properties (`FxSound Audio Enhancer`, etc.)
+    pub(crate) const PKEY_AUDIO_ENDPOINT_ADAPTER_NAME: PROPERTYKEY = PROPERTYKEY {
+        fmtid: GUID::from_u128(0xb3f8fa53_0004_438e_9003_51a46e139bfc),
+        pid: 6,
+    };
+
+    pub(crate) const VT_LPWSTR_RAW: u16 = 31;
+
+    pub(crate) fn propvariant_vt(pv: &PROPVARIANT) -> u16 {
+        // First 2 bytes of Win32 `PROPVARIANT` are always `VARTYPE vt`.
+        unsafe { *(pv as *const PROPVARIANT as *const u16) }
+    }
+
+    pub(crate) unsafe fn read_prop_string(store: &IPropertyStore, key: &PROPERTYKEY) -> String {
+        match store.GetValue(key) {
+            Ok(prop) => match PropVariantToStringAlloc(&prop) {
+                Ok(s) => pwstr_to_string(s),
+                Err(_) => String::new(),
+            },
+            Err(_) => String::new(),
+        }
+    }
+
+    pub(crate) unsafe fn read_endpoint_interface_name(store: &IPropertyStore) -> String {
+        let adapter = read_prop_string(store, &PKEY_AUDIO_ENDPOINT_ADAPTER_NAME);
+        if !adapter.trim().is_empty() {
+            return adapter;
+        }
+        read_prop_string(store, &PKEY_DeviceInterface_FriendlyName)
+    }
 
     pub struct ComGuard {
         should_uninit: bool,
@@ -162,24 +214,84 @@ mod win_impl {
                 .map_err(|e| DeviceError::Win32(e.to_string()))?;
             let id = pwstr_to_string(id_ptr);
 
-            let friendly_name = match device.OpenPropertyStore(STGM_READ) {
-                Ok(store) => match store.GetValue(&PKEY_Device_FriendlyName) {
-                    Ok(prop) => match PropVariantToStringAlloc(&prop) {
-                        Ok(s) => pwstr_to_string(s),
-                        Err(_) => id.clone(),
-                    },
-                    Err(_) => id.clone(),
-                },
-                Err(_) => id.clone(),
+            let (raw_friendly, interface_name) = match device.OpenPropertyStore(STGM_READ) {
+                Ok(store) => (
+                    read_prop_string(&store, &PKEY_Device_FriendlyName),
+                    read_endpoint_interface_name(&store),
+                ),
+                Err(_) => (String::new(), String::new()),
             };
 
-            let virtual_kind = classify_virtual_device(&friendly_name);
+            let virtual_kind = classify_virtual_device_ex(&raw_friendly, &interface_name);
+            let friendly_name = if !raw_friendly.trim().is_empty() {
+                raw_friendly
+            } else if matches!(
+                virtual_kind,
+                Some(VirtualDeviceKind::DualWaveVirtual | VirtualDeviceKind::FxSoundVirtual)
+            ) {
+                if !interface_name.trim().is_empty() {
+                    format!("DualWave 虚拟扬声器 ({})", interface_name.trim())
+                } else {
+                    "DualWave 虚拟扬声器".to_string()
+                }
+            } else if !interface_name.trim().is_empty() {
+                format!("扬声器 ({})", interface_name.trim())
+            } else {
+                id.clone()
+            };
+
             Ok(AudioDeviceInfo {
                 is_default: id == default_id,
                 id,
                 friendly_name,
                 virtual_kind,
             })
+        }
+    }
+
+    /// Returns `true` when an installed `fxvad` (`FxSound Audio Enhancer` / `DualWave`) endpoint
+    /// has a blank `PKEY_Device_FriendlyName` or a non-`VT_LPWSTR` `PKEY_Device_DeviceDesc`
+    /// (such as the `VT_BSTR` / `REG_BINARY` value written by v1.2.2) and needs elevated label repair.
+    pub fn has_corrupt_virtual_speaker_label() -> bool {
+        let _com = ComGuard::init_mta();
+        unsafe {
+            let Ok(enumerator) =
+                CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
+            else {
+                return false;
+            };
+            let Ok(collection) = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE(0x0000_0003))
+            else {
+                return false;
+            };
+            let count = collection.GetCount().unwrap_or(0);
+            for i in 0..count {
+                let Ok(dev) = collection.Item(i) else {
+                    continue;
+                };
+                let Ok(store) = dev.OpenPropertyStore(STGM_READ) else {
+                    continue;
+                };
+                let friendly = read_prop_string(&store, &PKEY_Device_FriendlyName);
+                let iface = read_endpoint_interface_name(&store);
+                let is_fxvad = matches!(
+                    classify_virtual_device_ex(&friendly, &iface),
+                    Some(VirtualDeviceKind::DualWaveVirtual | VirtualDeviceKind::FxSoundVirtual)
+                );
+                if !is_fxvad {
+                    continue;
+                }
+                if friendly.trim().is_empty() {
+                    return true;
+                }
+                if let Ok(desc_prop) = store.GetValue(&PKEY_DEVICE_DEVICE_DESC) {
+                    let vt = propvariant_vt(&desc_prop);
+                    if vt != 0 && vt != VT_LPWSTR_RAW {
+                        return true;
+                    }
+                }
+            }
+            false
         }
     }
 
@@ -331,12 +443,24 @@ mod win_impl {
 
 #[cfg(windows)]
 pub use win_impl::{
-    enumerate_render_devices, set_default_playback_device, ComGuard, DeviceChangeNotifier,
+    enumerate_render_devices, has_corrupt_virtual_speaker_label, set_default_playback_device,
+    ComGuard, DeviceChangeNotifier,
+};
+
+#[cfg(windows)]
+pub(crate) use win_impl::{
+    propvariant_vt, read_endpoint_interface_name, read_prop_string, PKEY_DEVICE_DEVICE_DESC,
+    VT_LPWSTR_RAW,
 };
 
 #[cfg(not(windows))]
 pub fn enumerate_render_devices() -> Result<Vec<AudioDeviceInfo>, DeviceError> {
     Err(DeviceError::UnsupportedPlatform)
+}
+
+#[cfg(not(windows))]
+pub fn has_corrupt_virtual_speaker_label() -> bool {
+    false
 }
 
 #[cfg(not(windows))]
