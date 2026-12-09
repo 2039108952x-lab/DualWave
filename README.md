@@ -1,8 +1,8 @@
 <div align="center">
   <img src="apps/desktop/src-tauri/icons/icon.png" alt="DualWave Logo" width="108" height="108" />
   <h1>DualWave</h1>
-  <p><strong>Turn Any Regular Headset Into a Virtual Dual-Mode PC + Phone Audio Hub</strong></p>
-  <p>5ms Lossless LAN/USB Audio Streaming · Auto-Ducking Mixer · Built-in 1:1 FxSound 10-Band DSP · Offline QR Pairing</p>
+  <p><strong>Universal Multi-Device Audio Hub — Connect Any PC, Phone &amp; Tablet Into One Headset</strong></p>
+  <p>PC ↔ Mobile · Mobile ↔ Mobile · PC ↔ PC · Up to 6 Devices · Automatic Hub Handoff · 5ms Lossless PCM · 1:1 FxSound DSP</p>
 
   <p>
     <strong>English</strong> &nbsp;|&nbsp; <a href="README.zh-CN.md">简体中文</a>
@@ -10,7 +10,7 @@
 
   <p>
     <a href="https://github.com/2039108952x-lab/DualWave/releases/latest">
-      <img src="https://img.shields.io/badge/Release-v1.2.3-e63462?style=for-the-badge" alt="Release v1.2.3" />
+      <img src="https://img.shields.io/badge/Release-v2.0.0-e63462?style=for-the-badge" alt="Release v2.0.0" />
     </a>
     <a href="https://github.com/2039108952x-lab/DualWave/releases">
       <img src="https://img.shields.io/github/downloads/2039108952x-lab/DualWave/total?style=for-the-badge&color=00b8e6" alt="Downloads" />
@@ -35,26 +35,29 @@ Tired of taking off your PC gaming headset every time your phone rings or a voic
 | Feature | DualWave (Free & Open-Source) | Typical Dual-Wireless Headset | AudioRelay / SoundWire |
 | :--- | :--- | :--- | :--- |
 | **Works with any existing headset** | ✅ Wired / USB / 2.4G / Bluetooth | ❌ Must buy new \$150+ hardware | ✅ |
-| **Bidirectional Hub (PC ↔ Phone)** | ✅ Switch hub role in 1 click | Hardware-fixed | Mostly one-way |
-| **Auto-Switch + Simultaneous Mix** | ✅ Both modes + 350ms anti-barge-in | Basic mix or call-only | ❌ Manual only |
-| **Smart Auto-Ducking** | ✅ Smoothly ducks PC game audio | ❌ Usually absent | ❌ |
+| **Universal Multi-Device Hub (`v2.0.0`)** | ✅ **PC↔PC / Mobile↔Mobile / 1 PC + Multiple Mobiles (up to 6)** | Fixed 2 devices | 1-to-1 only |
+| **Seamless Hub Handoff & Auto-Redirect** | ✅ Switch headset device anytime without re-scanning QR (`v2.0.0`) | Hardware-fixed | ❌ Manual |
+| **Auto-Switch + Simultaneous Mix** | ✅ Both modes + dynamic N-channel live mixer & priority | Basic mix or call-only | ❌ Manual only |
+| **Smart Auto-Ducking** | ✅ Any remote ducks Hub, or 1 chosen device ducks all others | ❌ Usually absent | ❌ |
 | **Built-in 1:1 FxSound DSP & EQ** | ✅ 5–31 band parametric EQ + 5 FX | ❌ Separate app needed | ❌ |
-| **Lossless 48kHz 24-bit PCM** | ✅ 4–5ms frames + E2E encrypted | Bluetooth SBC/AAC lossy | Paid Pro / lossy |
+| **Lossless 48kHz 24-bit PCM** | ✅ 4–5ms frames + E2E encrypted (Wi-Fi + USB co-exist) | Bluetooth SBC/AAC lossy | Paid Pro / lossy |
 | **Auto-Locked Virtual Speaker** | ✅ Built-in WHQL driver, zero setup (`v1.2.0+`) | N/A | Manual setup |
-| **Live Dual-Device State Sync** | ✅ PC baseline on connect + live 2-way sync (`v1.2.1`) | Hardware-fixed | ❌ Manual |
+| **Progressive-Disclosure UI (`v2.0.0`)** | ✅ Clean standby when alone; full room mixer reveals on connect | N/A | Cluttered |
 
 ---
 
-## ⚡ Quick Download (Pre-Built · v1.2.3)
+## ⚡ Quick Download (Pre-Built · v2.0.0)
 
-Grab the ready-to-run binaries from [**GitHub Releases · v1.2.3**](https://github.com/2039108952x-lab/DualWave/releases/tag/v1.2.3) — **zero third-party driver downloads, zero Steam dependency, no build tools required**:
+Grab the ready-to-run binaries from [**GitHub Releases · v2.0.0**](https://github.com/2039108952x-lab/DualWave/releases/tag/v2.0.0) — **zero third-party driver downloads, zero Steam dependency, no build tools required**:
 
 | Platform | Direct Download | How to Run | Requirement |
 | :--- | :--- | :--- | :--- |
-| **Windows (Single EXE · Recommended)** | [**DualWave-v1.2.3-Windows-x64.exe**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.2.3/DualWave-v1.2.3-Windows-x64.exe) | **Download & double-click directly** — true standalone single `.exe` (no unzip, zero external DLLs; embeds official `WebView2Loader` & WHQL virtual speaker) | Windows 10 / 11 (64-bit) |
-| **Windows (Portable ZIP)** | [**DualWave-v1.2.3-Windows-x64.zip**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.2.3/DualWave-v1.2.3-Windows-x64.zip) | Smaller compressed archive containing `dualwave-desktop.exe`, `LICENSE`, and usage guide | Windows 10 / 11 (64-bit) |
-| **Android Phone & Tablet** | [**DualWave-v1.2.3-Android.apk**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.2.3/DualWave-v1.2.3-Android.apk) | Install directly (`arm64-v8a` + `armeabi-v7a`, 16KB page aligned) | Android 10+ (API 29+) |
-| **Checksums** | [**SHA256SUMS.txt**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.2.3/SHA256SUMS.txt) | Verify EXE, ZIP & APK integrity | All |
+| **Windows (Single EXE · Recommended)** | [**DualWave-v2.0.0-Windows-x64.exe**](https://github.com/2039108952x-lab/DualWave/releases/download/v2.0.0/DualWave-v2.0.0-Windows-x64.exe) | **Download & double-click directly** — true standalone single `.exe` (no unzip, zero external DLLs; embeds official `WebView2Loader` & WHQL virtual speaker) | Windows 10 / 11 (64-bit) |
+| **Windows (Portable ZIP)** | [**DualWave-v2.0.0-Windows-x64.zip**](https://github.com/2039108952x-lab/DualWave/releases/download/v2.0.0/DualWave-v2.0.0-Windows-x64.zip) | Smaller compressed archive containing `dualwave-desktop.exe`, `LICENSE`, and usage guide | Windows 10 / 11 (64-bit) |
+| **Android Phone & Tablet** | [**DualWave-v2.0.0-Android.apk**](https://github.com/2039108952x-lab/DualWave/releases/download/v2.0.0/DualWave-v2.0.0-Android.apk) | Install directly (`arm64-v8a` + `armeabi-v7a`, 16KB page aligned) | Android 10+ (API 29+) |
+| **Checksums** | [**SHA256SUMS.txt**](https://github.com/2039108952x-lab/DualWave/releases/download/v2.0.0/SHA256SUMS.txt) | Verify EXE, ZIP & APK integrity | All |
+
+> **Breaking Protocol Upgrade (`v2.0.0`)**: DualWave `v2.0.0` introduces Protocol v2 (`MAX_ROOM_MEMBERS = 6`, `RoomStateSync`, `HubHandoff`, `PairRedirect`). Please upgrade all participating PCs, phones, and tablets to `v2.0.0` together.
 
 > **⚠️ Important Tip for Multipoint Headsets**: If your headset already has hardware dual-connection (Bluetooth multipoint or 2.4G + BT), **disable hardware multipoint and connect your headset to ONLY ONE device** (either PC or phone). Let DualWave handle all switching and mixing cleanly (the app also shows a one-time reminder on first launch).
 >
@@ -64,12 +67,12 @@ Grab the ready-to-run binaries from [**GitHub Releases · v1.2.3**](https://gith
 
 ## 🚀 3-Step Quick Start
 
-1. **Launch Desktop App (Zero-Config)**: Extract `DualWave-v1.2.3-Windows-x64.zip` and run `dualwave-desktop.exe`. On first launch, approve the single UAC prompt — DualWave automatically creates its built-in Microsoft WHQL-signed **`DualWave 虚拟扬声器`** in ~1 second (zero reboot, zero Steam/VB-Cable dependency) and locks Windows output to it automatically (auto-restoring your real speakers on exit). Click **Pair / USB** to show the QR code.
-2. **Instant Offline QR Pairing**: Open `DualWave` on Android, tap the top **Scan QR** icon (100% offline CameraX + ZXing, zero Google Play Services required) to complete an encrypted `X25519 + Ed25519` handshake automatically.
-3. **Enjoy Dual-Mode Audio**:
-   - **Headset on PC (Default — PC Hub)**: Tap **Start Sending Phone Audio** on Android to stream mobile calls, music, or games to your PC headset with live mixing or auto-switch.
-   - **Headset on Phone (Mobile Hub)**: Switch hub role in one click from either device to stream full Windows system audio losslessly to your phone headset — **while muting your PC speakers cleanly to 0 dB**.
-   - **Ultra-Stable USB Tunnel**: Plug in a USB cable with USB Debugging enabled and toggle **ADB Reverse USB Tunnel** in Desktop **Pair / USB** to bypass Wi-Fi jitter entirely.
+1. **Launch Desktop or Mobile App**: On Windows, run `DualWave-v2.0.0-Windows-x64.exe` (first launch auto-provisions the built-in Microsoft WHQL **`DualWave 虚拟扬声器`** in ~1s). Before connecting, the interface stays cleanly in **Standby Mode** (zero multi-device clutter).
+2. **Symmetric Pairing (PC ↔ Mobile, Mobile ↔ Mobile, PC ↔ PC)**: On any device, show its **QR Code / 6-digit PIN / Pairing Link**, then scan or connect from up to 5 other devices (Wi-Fi & USB ADB coexist in the same room!). Scanning a non-Hub room member automatically redirects you straight into the active Hub room.
+3. **Enjoy Multi-Device Mixing & Seamless Hub Handoff**:
+   - Once connected, the **Multi-Device Room Deck** reveals automatically with dynamic `N`-channel live meters, Mode 1 (Exclusive Auto-Switch) & Mode 2 (Simultaneous Mix + Smart Auto-Ducking).
+   - Tap any online device under **Headset Hub** to transfer headset ownership seamlessly (`0ms` in-place for 2 devices, automatic ~120ms Star Hub Handoff for 3–6 devices — zero QR re-scanning).
+   - If the active Hub goes offline unexpectedly, remaining members auto-reconnect for 15s and offer 1-tap **"Take Over as Hub"**.
 
 ---
 

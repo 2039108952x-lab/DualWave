@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -79,6 +80,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -97,11 +100,19 @@ import io.dualwave.app.data.MobilePreferences
 import io.dualwave.app.model.ArbiterConfigDto
 import io.dualwave.app.model.DiscoveredPeerDto
 import io.dualwave.app.model.DspSettingsDto
+import io.dualwave.app.model.MobileSnapshotDto
 import io.dualwave.app.model.PairingUriParser
+import io.dualwave.app.model.RoomMemberDto
 import io.dualwave.app.shizuku.ShizukuStatus
 import io.dualwave.app.ui.theme.LocalDualWavePalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
 import kotlin.math.roundToInt
 
 private enum class NavIconType { HUB, DSP, LINK, SETTINGS }
@@ -148,6 +159,8 @@ fun DualWaveScreen(
     val syncFlashEvent by repo.syncFlashEvent.collectAsState()
 
     var numericEdit by remember { mutableStateOf<NumericEditRequest?>(null) }
+    var renameTarget by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    var showMyQrDialog by remember { mutableStateOf(false) }
     var roleCardFlash by remember { mutableStateOf(false) }
     var modeCardFlash by remember { mutableStateOf(false) }
 
@@ -161,8 +174,8 @@ fun DualWaveScreen(
     LaunchedEffect(syncFlashEvent.first) {
         val (rev, kind) = syncFlashEvent
         if (rev > 0L) {
-            val flashRole = kind == "initial" || kind == "role" || kind == "tier"
-            val flashMode = kind == "initial" || kind == "mode" || kind == "volume"
+            val flashRole = kind == "initial" || kind == "role" || kind == "tier" || kind == "room_sync"
+            val flashMode = kind == "initial" || kind == "mode" || kind == "volume" || kind == "room_sync"
             roleCardFlash = flashRole
             modeCardFlash = flashMode
             delay(880L)
@@ -171,11 +184,12 @@ fun DualWaveScreen(
         }
     }
 
-    val peerName = if (tele.stateRev > 0L) tele.connectedPeerName else (tele.connectedPeerName ?: snap.connectedPeerName)
-    val transport = if (tele.stateRev > 0L) tele.transportKind else (tele.transportKind ?: snap.transportKind)
+    val isConnected = snap.connectedCount > 0
+    val hubOffline = snap.hubOffline
+    val activeHubName = snap.roomMembers.firstOrNull { it.deviceId == snap.hubDeviceId }?.deviceName
+        ?: snap.localDeviceName
     val spectrum = if (tele.spectrum.size == 10) tele.spectrum else snap.spectrum
-    val localRms = tele.localRmsDb
-    val remoteRms = tele.remoteRmsDb
+    val memberRmsMap = tele.memberRmsDb
 
     val tabs = remember {
         listOf(
@@ -243,14 +257,14 @@ fun DualWaveScreen(
                             "esports_low_latency" -> "5ms 电竞无损"
                             else -> "16-bit 均衡无损"
                         }
-                        val subText = if (peerName != null) {
-                            "${if (snap.role == "hub") "本机做耳机中枢" else "手机发声 → 电脑"} · $tierTag"
-                        } else {
-                            "点右上角扫码 1 秒直连电脑"
+                        val subText = when {
+                            hubOffline -> "原中枢已离线 · 重连中 (${snap.hubReconnectSec}s)"
+                            isConnected -> "中枢：$activeHubName · ${snap.roomMembers.size} 台同房 · $tierTag"
+                            else -> "${snap.localDeviceName} · 扫码或展示本机码连接任意设备"
                         }
                         Text(
                             text = subText,
-                            fontSize = 11.sp,
+                            fontSize = 11.5.sp,
                             color = palette.textSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -264,22 +278,22 @@ fun DualWaveScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    val isUsb = transport == "usb_wired"
+                    val warnAmber = Color(0xFFF59E0B)
                     val pillAccent = when {
-                        peerName == null -> palette.textSecondary
-                        isUsb -> palette.accentLive
-                        else -> palette.accentLink
+                        hubOffline -> warnAmber
+                        isConnected -> palette.accentLive
+                        else -> palette.textSecondary
                     }
                     val pillBg = when {
-                        peerName == null -> palette.bg2
-                        isUsb -> palette.accentLive.copy(alpha = 0.14f)
-                        else -> palette.accentLink.copy(alpha = 0.14f)
+                        hubOffline -> warnAmber.copy(alpha = 0.14f)
+                        isConnected -> palette.accentLive.copy(alpha = 0.14f)
+                        else -> palette.bg2
                     }
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
                             .background(pillBg)
-                            .border(1.dp, pillAccent.copy(alpha = if (peerName != null) 0.5f else 0.25f), RoundedCornerShape(999.dp))
+                            .border(1.dp, pillAccent.copy(alpha = if (isConnected || hubOffline) 0.5f else 0.25f), RoundedCornerShape(999.dp))
                             .clickable { onSelectTab(2) }
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -289,13 +303,14 @@ fun DualWaveScreen(
                             modifier = Modifier
                                 .size(7.dp)
                                 .clip(CircleShape)
-                                .background(if (peerName != null) pillAccent else palette.textSecondary.copy(alpha = 0.72f)),
+                                .background(if (isConnected || hubOffline) pillAccent else palette.textSecondary.copy(alpha = 0.72f)),
                         )
                         Text(
-                            text = peerName?.let {
-                                val short = if (it.length > 10) it.take(10) + "…" else it
-                                "$short · ${if (isUsb) "USB" else "5GHz"}"
-                            } ?: "未连 PC",
+                            text = when {
+                                hubOffline -> "离线 ${snap.hubReconnectSec}s"
+                                isConnected -> "在线 ${snap.roomMembers.size}/${snap.maxRoomMembers}"
+                                else -> "未连接"
+                            },
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = pillAccent,
@@ -414,24 +429,19 @@ fun DualWaveScreen(
                         0 -> DualModeTab(
                             repo = repo,
                             isTablet = isTablet,
-                            role = snap.role,
-                            peerName = peerName,
-                            transport = transport,
-                            arbiter = snap.arbiter,
-                            latencyTier = snap.latencyTier,
-                            localVolume = snap.localVolume,
-                            localMuted = snap.localMuted,
-                            remoteVolume = snap.remoteVolume,
-                            remoteMuted = snap.remoteMuted,
-                            localRms = localRms,
-                            remoteRms = remoteRms,
+                            snap = snap,
+                            memberRmsMap = memberRmsMap,
+                            activeExclusiveDevice = tele.activeExclusiveDevice ?: snap.activeExclusiveDevice,
                             captureActive = captureActive,
                             headphoneName = headphone?.name,
                             roleCardFlash = roleCardFlash,
                             modeCardFlash = modeCardFlash,
                             onOpenQrScanner = onOpenQrScanner,
+                            onShowMyQr = { showMyQrDialog = true },
+                            onGoConnectTab = { onSelectTab(2) },
                             onRequestMediaProjection = onRequestMediaProjection,
                             onRequestNumericEdit = { numericEdit = it },
+                            onRequestRename = { id, curName -> renameTarget = id to curName },
                         )
 
                         1 -> DspStudioTab(
@@ -449,14 +459,12 @@ fun DualWaveScreen(
                         2 -> PairingAndAdvancedTab(
                             repo = repo,
                             isTablet = isTablet,
-                            localIp = snap.localLanIp,
-                            ctrlPort = snap.ctrlPort,
-                            pin = snap.pairingPin,
-                            discovered = snap.discoveredPeers,
+                            snap = snap,
                             shizukuStatus = shizuku,
                             captureActive = captureActive,
                             onOpenQrScanner = onOpenQrScanner,
                             onConnectedJumpHome = { onSelectTab(0) },
+                            onRequestRenameLocal = { renameTarget = snap.localDeviceId to snap.localDeviceName },
                         )
 
                         else -> SettingsTab(
@@ -557,6 +565,29 @@ fun DualWaveScreen(
         )
     }
 
+    renameTarget?.let { (devId, curName) ->
+        RenameDeviceDialog(
+            currentName = curName,
+            onDismiss = { renameTarget = null },
+            onConfirm = { newName ->
+                repo.renameDevice(devId, newName)
+                renameTarget = null
+            },
+        )
+    }
+
+    if (showMyQrDialog) {
+        ShowMyQrDialog(
+            snap = snap,
+            onRotatePin = { repo.rotatePin() },
+            onRequestRenameLocal = {
+                showMyQrDialog = false
+                renameTarget = snap.localDeviceId to snap.localDeviceName
+            },
+            onDismiss = { showMyQrDialog = false },
+        )
+    }
+
     if (!prefs.dismissedMultipointNotice && !showBackConfirm) {
         MultipointNoticeDialog(
             onAcknowledge = {
@@ -602,55 +633,53 @@ private fun AdaptiveTwoPane(
     }
 }
 
+private fun platformDisplayLabel(platform: String): String {
+    return when (platform.lowercase()) {
+        "windows" -> "Windows"
+        "android_tablet", "androidtablet" -> "平板"
+        "android" -> "手机"
+        "harmony_os", "harmonyos" -> "鸿蒙"
+        "mac_os", "macos" -> "macOS"
+        "ios" -> "iOS"
+        else -> platform
+    }
+}
+
 @Composable
 private fun DualModeTab(
     repo: DualWaveRepository,
     isTablet: Boolean,
-    role: String,
-    peerName: String?,
-    transport: String?,
-    arbiter: ArbiterConfigDto,
-    latencyTier: String,
-    localVolume: Float,
-    localMuted: Boolean,
-    remoteVolume: Float,
-    remoteMuted: Boolean,
-    localRms: Float,
-    remoteRms: Float,
+    snap: MobileSnapshotDto,
+    memberRmsMap: Map<String, Float>,
+    activeExclusiveDevice: Long?,
     captureActive: Boolean,
     headphoneName: String?,
     roleCardFlash: Boolean = false,
     modeCardFlash: Boolean = false,
     onOpenQrScanner: () -> Unit,
+    onShowMyQr: () -> Unit,
+    onGoConnectTab: () -> Unit,
     onRequestMediaProjection: () -> Unit,
     onRequestNumericEdit: (NumericEditRequest) -> Unit,
+    onRequestRename: (Long, String) -> Unit,
 ) {
     val palette = LocalDualWavePalette.current
     val scope = rememberCoroutineScope()
+    val isConnected = snap.connectedCount > 0
+    val showRoomDeck = isConnected || snap.hubOffline
+    val isLocalHub = snap.hubDeviceId == snap.localDeviceId
+    val activeHubName = snap.roomMembers.firstOrNull { it.deviceId == snap.hubDeviceId }?.deviceName
+        ?: snap.localDeviceName
 
-    AdaptiveTwoPane(
-        isTablet = isTablet,
-        left = {
-            // 1. Quick-Scan / Connected Stream Hero Card
-            val isConnected = peerName != null
-            val heroAccent = if (isConnected) palette.accentLive else palette.accentLink
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(
-                                heroAccent.copy(alpha = 0.13f),
-                                palette.bg1,
-                            ),
-                        )
-                    )
-                    .border(1.dp, heroAccent.copy(alpha = 0.42f), RoundedCornerShape(16.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(11.dp),
-            ) {
-                if (!isConnected) {
+    // PROGRESSIVE DISCLOSURE:
+    // - 0 peers (unconnected standby): HIDE all multi-device mode / hub / mixer controls!
+    //   Show only a calm Connect card (Scan QR / Show My QR / USB) + nearby LAN devices.
+    // - Connected (2..6 devices) or Hub Offline: reveal full Room Deck smoothly.
+    if (!showRoomDeck) {
+        AdaptiveTwoPane(
+            isTablet = isTablet,
+            left = {
+                AcousticCard {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -658,14 +687,15 @@ private fun DualModeTab(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "连接你的 Windows 电脑",
-                                fontSize = 15.sp,
+                                "连接你的任意设备",
+                                fontSize = 15.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = palette.textPrimary,
                             )
+                            Spacer(Modifier.height(3.dp))
                             Text(
-                                "打开电脑端「配对 / USB」，扫一下二维码即刻加密直连",
-                                fontSize = 11.5.sp,
+                                "支持手机、平板与 Windows 电脑自由互连（最多 ${snap.maxRoomMembers} 台同房）。连入后自动展开双模抢占、耳机中枢切换与多通道混音。",
+                                fontSize = 12.sp,
                                 color = palette.textSecondary,
                             )
                         }
@@ -674,110 +704,310 @@ private fun DualModeTab(
                             modifier = Modifier
                                 .size(42.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(palette.accentLink.copy(alpha = 0.15f)),
+                                .background(palette.accentLink.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center,
                         ) {
                             QrScanGlyph(color = palette.accentLink, size = 22.dp)
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
                         Button(
                             onClick = onOpenQrScanner,
-                            modifier = Modifier.weight(1.35f),
+                            modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(11.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = palette.accentLink,
                                 contentColor = Color(0xFF04161F),
                             ),
                         ) {
-                            Text("扫码一秒直连", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text("扫码连接", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                         OutlinedButton(
-                            onClick = { scope.launch { repo.connectUsbAsync() } },
+                            onClick = onShowMyQr,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(11.dp),
                         ) {
-                            Text("USB 直连", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            Text("展示本机码", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
-                } else {
-                    val linkDesc = if (transport == "usb_wired") "USB 有线隧道 · 极低延迟" else "5GHz Wi-Fi · 加密无损"
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        OutlinedButton(
+                            onClick = { scope.launch { repo.connectUsbAsync() } },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Text("USB 有线直连", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        OutlinedButton(
+                            onClick = onGoConnectTab,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Text("手动配对 / Shizuku", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            },
+            right = {
+                AcousticCard {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "已连 $peerName",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = palette.textPrimary,
-                            )
-                            Text(linkDesc, fontSize = 11.5.sp, color = palette.accentLive, fontFamily = FontFamily.Monospace)
+                        Text(
+                            "局域网附近设备",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary,
+                        )
+                        TextButton(
+                            onClick = { repo.refreshSnapshot() },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        ) {
+                            Text("刷新 (${snap.discoveredPeers.size})", fontSize = 11.5.sp, color = palette.accentLink)
+                        }
+                    }
+
+                    if (snap.discoveredPeers.isEmpty()) {
+                        Text(
+                            "正在发现同一局域网下的 DualWave 设备（电脑、手机、平板）… 也可直接点「扫码连接」或「展示本机码」让另一台设备扫码。",
+                            fontSize = 12.sp,
+                            color = palette.textSecondary,
+                        )
+                    } else {
+                        snap.discoveredPeers.forEachIndexed { idx, peer ->
+                            if (idx > 0) {
+                                HorizontalDivider(color = palette.border, thickness = 1.dp)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "${peer.deviceName} · ${platformDisplayLabel(peer.platform)}",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        "${peer.ip}:${peer.ctrlPort}",
+                                        fontSize = 11.5.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = palette.textSecondary,
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            val res = repo.reconnectTrustedAsync(peer.ip, peer.ctrlPort, false)
+                                            if (res.isFailure) onGoConnectTab()
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(9.dp),
+                                    contentPadding = PaddingValues(horizontal = 11.dp, vertical = 4.dp),
+                                ) {
+                                    Text("连接", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+        )
+        return
+    }
+
+    // ===== CONNECTED MULTI-DEVICE ROOM DECK (2..6 devices or Hub Offline Recovery) =====
+    val warnAmber = Color(0xFFF59E0B)
+    if (snap.hubOffline) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(warnAmber.copy(alpha = 0.13f))
+                .border(1.dp, warnAmber.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                .padding(13.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
+        ) {
+            Text(
+                "耳机中枢已意外离线 · 正在自动重连（剩余 ${snap.hubReconnectSec}s）",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = warnAmber,
+            )
+            Text(
+                "若原中枢已关机或离开局域网，可一键改由本机接管成为新的耳机中枢，其余在线成员将自动汇入。",
+                fontSize = 12.sp,
+                color = palette.textSecondary,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = { repo.takeoverAsHub() },
+                    modifier = Modifier.weight(1.4f),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.accentDsp,
+                        contentColor = Color.White,
+                    ),
+                ) {
+                    Text("改由本机接管中枢", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = { repo.disconnect() },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text("返回待机", fontSize = 12.sp)
+                }
+            }
+        }
+    }
+
+    val members = snap.roomMembers
+    val arbiter = snap.arbiter
+
+    AdaptiveTwoPane(
+        isTablet = isTablet,
+        left = {
+            // 1. Active Room Summary + Audio Stream Control
+            AcousticCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "多设备房间 · ${members.size} / ${snap.maxRoomMembers}",
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = palette.textPrimary,
+                        )
+                        Text(
+                            "当前中枢：$activeHubName",
+                            fontSize = 12.sp,
+                            color = palette.accentLive,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = onShowMyQr,
+                            shape = RoundedCornerShape(9.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text("+ 拉人", fontSize = 12.sp)
                         }
                         OutlinedButton(
                             onClick = { repo.disconnect() },
                             shape = RoundedCornerShape(9.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         ) {
                             Text("断开", fontSize = 12.sp)
                         }
                     }
+                }
 
-                    if (role == "source") {
-                        Button(
-                            onClick = {
-                                if (captureActive) repo.stopSourceCapture() else onRequestMediaProjection()
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(11.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (captureActive) palette.accentDsp else palette.accentLive,
-                                contentColor = if (captureActive) Color.White else Color(0xFF041B0C),
-                            ),
-                        ) {
-                            Text(
-                                if (captureActive) "停止把手机音频发送到电脑" else "开始把手机声音发到电脑耳机",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    } else {
+                if (!isLocalHub) {
+                    Button(
+                        onClick = {
+                            if (captureActive) repo.stopSourceCapture() else onRequestMediaProjection()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(11.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (captureActive) palette.accentDsp else palette.accentLive,
+                            contentColor = if (captureActive) Color.White else Color(0xFF041B0C),
+                        ),
+                    ) {
                         Text(
-                            text = headphoneName?.let { "当前耳机：$it · Oboe 低延迟中枢运行中" }
-                                ?: "请连接有线 / USB-C / 蓝牙耳机，当前设备做混音中枢",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (headphoneName != null) palette.accentLive else palette.textSecondary,
+                            if (captureActive) "停止将本机音频发往 $activeHubName" else "开始将本机音频发往 $activeHubName",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
                         )
                     }
+                } else {
+                    Text(
+                        text = headphoneName?.let { "当前耳机：$it · Oboe 低延迟中枢混音运行中" }
+                            ?: "本机为房间耳机中枢：连接任意有线 / 蓝牙耳机即可聆听全部在线设备声音",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (headphoneName != null) palette.accentLive else palette.textSecondary,
+                    )
                 }
             }
 
-            // 2. Role & MTU-Safe Lossless Tier Card
+            // 2. Dynamic Hub Selector & Lossless Tier Card
             AcousticCard(highlight = roleCardFlash) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("耳机位置与无损档位", fontSize = 12.sp, color = palette.textSecondary, fontWeight = FontWeight.Bold)
-                    if (isConnected) {
-                        SyncStatusPill(text = "已同步 · 48kHz")
-                    } else {
-                        Text("48kHz 免分片", fontSize = 11.sp, color = palette.accentLink, fontFamily = FontFamily.Monospace)
-                    }
+                    Text("耳机所在设备（切换中枢）", fontSize = 12.sp, color = palette.textSecondary, fontWeight = FontWeight.Bold)
+                    SyncStatusPill(text = "已同步 · ${members.size} 台")
                 }
 
-                SegmentedSwitch(
-                    options = listOf("source" to "耳机连电脑", "hub" to "耳机连手机"),
-                    selectedId = role,
-                    activeColor = palette.accentLink,
-                    activeTextColor = Color(0xFF04161F),
-                    onSelect = { repo.setRole(it) },
-                )
+                // Dynamic 2-column grid of Hub options (works seamlessly for 2..6 devices)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    members.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            pair.forEach { m ->
+                                val selected = m.deviceId == snap.hubDeviceId
+                                val isMe = m.deviceId == snap.localDeviceId
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (selected) palette.accentLink.copy(alpha = 0.16f) else palette.bg2
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (selected) palette.accentLink else palette.border,
+                                            RoundedCornerShape(10.dp),
+                                        )
+                                        .clickable(enabled = m.online && !snap.hubOffline && !selected) {
+                                            repo.setHubDevice(m.deviceId)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "${m.deviceName}${if (isMe) " (本机)" else ""}",
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = if (selected) palette.accentLink else palette.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (pair.size == 1) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
 
                 SegmentedSwitch(
                     options = listOf(
@@ -785,7 +1015,7 @@ private fun DualModeTab(
                         "balanced" to "均衡无损",
                         "hi_fi" to "母带 24bit",
                     ),
-                    selectedId = latencyTier,
+                    selectedId = snap.latencyTier,
                     activeColor = palette.accentDsp,
                     activeTextColor = Color.White,
                     onSelect = { repo.setLatencyTier(it) },
@@ -793,7 +1023,7 @@ private fun DualModeTab(
             }
         },
         right = {
-            // 3. Dual-Mode + Dual-Channel Live Mixer Card
+            // 3. Dual-Mode + Dynamic N-Channel Flat Hairline Mixer Card
             AcousticCard(highlight = modeCardFlash) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -804,74 +1034,129 @@ private fun DualModeTab(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text("双模切换与双通道音量", fontSize = 12.sp, color = palette.textSecondary, fontWeight = FontWeight.Bold)
-                        if (peerName != null) {
-                            SyncStatusPill(text = "已同步")
-                        }
+                        Text(
+                            "双模切换与房间通道（${members.size}/${snap.maxRoomMembers}）",
+                            fontSize = 12.sp,
+                            color = palette.textSecondary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        SyncStatusPill(text = "已同步")
                     }
-                    Text("点数字可直接键入", fontSize = 10.5.sp, color = palette.textSecondary.copy(alpha = 0.72f))
+                    Text("点数字可键入", fontSize = 11.sp, color = palette.textSecondary.copy(alpha = 0.78f))
                 }
 
                 SegmentedSwitch(
-                    options = listOf("exclusive" to "模式一：谁发声切谁", "simultaneous_mix" to "模式二：双设备同播"),
+                    options = listOf("exclusive" to "模式一：谁发声切谁", "simultaneous_mix" to "模式二：多设备同播"),
                     selectedId = arbiter.mode,
                     activeColor = palette.accentDsp,
                     activeTextColor = Color.White,
                     onSelect = { repo.setMode(it) },
                 )
 
-                ChannelVolumeBox(
-                    label = "本机（手机/平板）",
-                    volume = localVolume,
-                    muted = localMuted,
-                    rmsDb = localRms,
-                    onVolumeChange = { repo.setChannelVolume(true, it, localMuted) },
-                    onToggleMute = { repo.setChannelVolume(true, localVolume, !localMuted) },
-                    onTapNumeric = {
-                        onRequestNumericEdit(
-                            NumericEditRequest(
-                                title = "本机音量 (%)",
-                                initialValue = (localVolume * 100f).roundToInt().toFloat(),
-                                min = 0f,
-                                max = 150f,
-                                step = 1f,
-                                decimals = 0,
-                                suffix = "%",
-                                defaultValue = 100f,
-                                onConfirm = { pct -> repo.setChannelVolume(true, pct / 100f, localMuted) },
-                            )
-                        )
-                    },
-                )
+                // Flat hairline member rows (no nested cards inside cards!)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    members.forEachIndexed { idx, m ->
+                        if (idx > 0) {
+                            HorizontalDivider(color = palette.border, thickness = 1.dp)
+                        }
+                        val isMe = m.deviceId == snap.localDeviceId
+                        val isHub = m.deviceId == snap.hubDeviceId
+                        val isActiveExcl = arbiter.mode == "exclusive" && activeExclusiveDevice == m.deviceId
+                        val liveRms = memberRmsMap[m.deviceId.toString()]
+                            ?: if (isMe) snap.localRmsDb else -100f
 
-                ChannelVolumeBox(
-                    label = "远端（${peerName ?: "电脑端"}）",
-                    volume = remoteVolume,
-                    muted = remoteMuted,
-                    rmsDb = remoteRms,
-                    onVolumeChange = { repo.setChannelVolume(false, it, remoteMuted) },
-                    onToggleMute = { repo.setChannelVolume(false, remoteVolume, !remoteMuted) },
-                    onTapNumeric = {
-                        onRequestNumericEdit(
-                            NumericEditRequest(
-                                title = "远端音量 (%)",
-                                initialValue = (remoteVolume * 100f).roundToInt().toFloat(),
-                                min = 0f,
-                                max = 150f,
-                                step = 1f,
-                                decimals = 0,
-                                suffix = "%",
-                                defaultValue = 100f,
-                                onConfirm = { pct -> repo.setChannelVolume(false, pct / 100f, remoteMuted) },
-                            )
+                        MemberChannelRow(
+                            member = m,
+                            isLocal = isMe,
+                            isHub = isHub,
+                            isExclusiveMode = arbiter.mode == "exclusive",
+                            isActiveExclusive = isActiveExcl,
+                            rmsDb = liveRms,
+                            onVolumeChange = { repo.setMemberVolume(m.deviceId, it, m.muted) },
+                            onToggleMute = { repo.setMemberVolume(m.deviceId, m.volume, !m.muted) },
+                            onForceActive = { repo.forceActiveMember(m.deviceId) },
+                            onRename = { onRequestRename(m.deviceId, m.deviceName) },
+                            onDisconnect = { repo.disconnectMember(m.deviceId) },
+                            onTapNumeric = {
+                                onRequestNumericEdit(
+                                    NumericEditRequest(
+                                        title = "${m.deviceName} 音量 (%)",
+                                        initialValue = (m.volume * 100f).roundToInt().toFloat(),
+                                        min = 0f,
+                                        max = 150f,
+                                        step = 1f,
+                                        decimals = 0,
+                                        suffix = "%",
+                                        defaultValue = 100f,
+                                        onConfirm = { pct ->
+                                            repo.setMemberVolume(m.deviceId, pct / 100f, m.muted)
+                                        },
+                                    )
+                                )
+                            },
                         )
-                    },
-                )
+                    }
+                }
 
-                if (arbiter.mode == "simultaneous_mix") {
+                HorizontalDivider(color = palette.border, thickness = 1.dp)
+
+                // Mode-specific Arbitration Policy / Dynamic Multi-Device Ducking
+                if (arbiter.mode == "exclusive") {
+                    val currentPolicyId = remember(arbiter.policy) {
+                        val p = arbiter.policy
+                        when {
+                            p == null -> "last_active_wins"
+                            p is JsonPrimitive -> p.content
+                            else -> {
+                                val priId = runCatching {
+                                    p.jsonObject["primary_priority"]?.jsonPrimitive?.longOrNull
+                                }.getOrNull()
+                                if (priId != null) "priority:$priId" else "last_active_wins"
+                            }
+                        }
+                    }
+                    Text("独占抢占优先级", fontSize = 11.5.sp, color = palette.textSecondary, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        FilterChip(
+                            selected = currentPolicyId == "last_active_wins",
+                            onClick = {
+                                repo.setArbiterConfig(arbiter.copy(policy = JsonPrimitive("last_active_wins")))
+                            },
+                            label = { Text("后发声抢占", fontSize = 11.5.sp) },
+                        )
+                        FilterChip(
+                            selected = currentPolicyId == "first_hold",
+                            onClick = {
+                                repo.setArbiterConfig(arbiter.copy(policy = JsonPrimitive("first_hold")))
+                            },
+                            label = { Text("先占先得", fontSize = 11.5.sp) },
+                        )
+                        members.forEach { m ->
+                            val pid = "priority:${m.deviceId}"
+                            FilterChip(
+                                selected = currentPolicyId == pid,
+                                onClick = {
+                                    val pol = buildJsonObject { put("primary_priority", m.deviceId) }
+                                    repo.setArbiterConfig(arbiter.copy(policy = pol))
+                                },
+                                label = { Text("优先：${m.deviceName}", fontSize = 11.5.sp) },
+                            )
+                        }
+                    }
+                } else {
                     SettingSwitchRow(
-                        title = "自动闪避压低背景设备",
-                        subtitle = "另一端发声时将背景音量平滑压低至 ${(arbiter.ducking.duckGain * 100).roundToInt()}%",
+                        title = "多设备自动闪避",
+                        subtitle = if (arbiter.ducking.triggerDeviceId == null) {
+                            "任意远端设备发声时，将中枢压低至 ${(arbiter.ducking.duckGain * 100).roundToInt()}%"
+                        } else {
+                            val trigName = members.firstOrNull { it.deviceId == arbiter.ducking.triggerDeviceId }?.deviceName ?: "指定设备"
+                            "仅 $trigName 发声时，将其余全部压低至 ${(arbiter.ducking.duckGain * 100).roundToInt()}%"
+                        },
                         checked = arbiter.ducking.enabled,
                         onCheckedChange = { enabled ->
                             repo.setArbiterConfig(
@@ -879,10 +1164,204 @@ private fun DualModeTab(
                             )
                         },
                     )
+                    if (arbiter.ducking.enabled) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            FilterChip(
+                                selected = arbiter.ducking.triggerDeviceId == null,
+                                onClick = {
+                                    repo.setArbiterConfig(
+                                        arbiter.copy(ducking = arbiter.ducking.copy(triggerDeviceId = null))
+                                    )
+                                },
+                                label = { Text("任意远端 → 压低中枢", fontSize = 11.5.sp) },
+                            )
+                            members.forEach { m ->
+                                FilterChip(
+                                    selected = arbiter.ducking.triggerDeviceId == m.deviceId,
+                                    onClick = {
+                                        repo.setArbiterConfig(
+                                            arbiter.copy(ducking = arbiter.ducking.copy(triggerDeviceId = m.deviceId))
+                                        )
+                                    },
+                                    label = { Text("仅 ${m.deviceName} 触发", fontSize = 11.5.sp) },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         },
     )
+}
+
+@Composable
+private fun MemberChannelRow(
+    member: RoomMemberDto,
+    isLocal: Boolean,
+    isHub: Boolean,
+    isExclusiveMode: Boolean,
+    isActiveExclusive: Boolean,
+    rmsDb: Float,
+    onVolumeChange: (Float) -> Unit,
+    onToggleMute: () -> Unit,
+    onForceActive: () -> Unit,
+    onRename: () -> Unit,
+    onDisconnect: () -> Unit,
+    onTapNumeric: () -> Unit,
+) {
+    val palette = LocalDualWavePalette.current
+    val speaking = rmsDb > -48f
+    val meterFraction = ((rmsDb + 70f) / 70f).coerceIn(0f, 1f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(if (speaking) palette.accentLive else palette.textSecondary.copy(alpha = 0.4f)),
+                )
+                Text(
+                    text = member.deviceName,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isActiveExclusive) palette.accentLive else palette.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable(onClick = onRename),
+                )
+                if (isLocal) {
+                    SmallTagBadge("本机", palette.textSecondary)
+                }
+                if (isHub) {
+                    SmallTagBadge("中枢", palette.accentLink)
+                }
+                if (!isLocal) {
+                    SmallTagBadge(
+                        if (member.transport == "usb_wired") "USB" else "Wi-Fi",
+                        palette.textSecondary,
+                    )
+                }
+                if (isActiveExclusive) {
+                    SmallTagBadge("发声中", palette.accentLive)
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (isExclusiveMode && !isActiveExclusive) {
+                    SmallActionPill("切到此", active = false, accent = palette.accentLive, onClick = onForceActive)
+                }
+                SmallActionPill(
+                    text = if (member.muted) "已静" else "静音",
+                    active = member.muted,
+                    accent = palette.accentDsp,
+                    onClick = onToggleMute,
+                )
+                if (!isLocal) {
+                    SmallActionPill("×", active = false, accent = palette.textSecondary, onClick = onDisconnect)
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Slider(
+                    value = member.volume.coerceIn(0f, 1.5f),
+                    onValueChange = onVolumeChange,
+                    valueRange = 0f..1.5f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = palette.accentDsp,
+                        activeTrackColor = palette.accentDsp,
+                        inactiveTrackColor = palette.borderStrong,
+                    ),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(palette.border),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(if (member.muted) 0f else meterFraction)
+                            .fillMaxHeight()
+                            .background(palette.accentLive),
+                    )
+                }
+            }
+            NumericPill(
+                text = "${(member.volume * 100f).roundToInt()}%",
+                onClick = onTapNumeric,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SmallTagBadge(text: String, color: Color) {
+    val palette = LocalDualWavePalette.current
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(5.dp))
+            .background(palette.bg2)
+            .border(1.dp, color.copy(alpha = 0.42f), RoundedCornerShape(5.dp))
+            .padding(horizontal = 5.dp, vertical = 1.dp),
+    ) {
+        Text(text = text, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1)
+    }
+}
+
+@Composable
+private fun SmallActionPill(
+    text: String,
+    active: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    val palette = LocalDualWavePalette.current
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (active) accent.copy(alpha = 0.15f) else palette.bg2)
+            .border(1.dp, if (active) accent else palette.border, RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+    ) {
+        Text(
+            text = text,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (active) accent else palette.textSecondary,
+            maxLines = 1,
+        )
+    }
 }
 
 @Composable
@@ -1094,42 +1573,35 @@ private fun DspStudioTab(
 private fun PairingAndAdvancedTab(
     repo: DualWaveRepository,
     isTablet: Boolean,
-    localIp: String,
-    ctrlPort: Int,
-    pin: String,
-    discovered: List<DiscoveredPeerDto>,
+    snap: MobileSnapshotDto,
     shizukuStatus: ShizukuStatus,
     captureActive: Boolean,
     onOpenQrScanner: () -> Unit,
     onConnectedJumpHome: () -> Unit,
+    onRequestRenameLocal: () -> Unit,
 ) {
     val palette = LocalDualWavePalette.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     var showManualFallback by remember { mutableStateOf(false) }
     var qrUriInput by remember { mutableStateOf("") }
     var manualPin by remember { mutableStateOf("") }
     var pairingBusy by remember { mutableStateOf(false) }
+    var copiedUri by remember { mutableStateOf(false) }
+
+    val discovered = snap.discoveredPeers
+    val qrBitmap = remember(snap.qrUri) { QrCodeGenerator.generate(snap.qrUri, 420) }
+    val isSourceInRoom = snap.connectedCount > 0 && snap.hubDeviceId != snap.localDeviceId
+    val activeHubName = snap.roomMembers.firstOrNull { it.deviceId == snap.hubDeviceId }?.deviceName ?: "当前中枢"
 
     AdaptiveTwoPane(
         isTablet = isTablet,
         left = {
-            // Primary QR Scan Hero Card
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(palette.accentLink.copy(alpha = 0.14f), palette.bg1),
-                        )
-                    )
-                    .border(1.dp, palette.accentLink.copy(alpha = 0.42f), RoundedCornerShape(16.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text("扫码一秒直连电脑", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = palette.textPrimary)
+            // Primary QR Scan Hero Card (Universal: PC / Phone / Tablet)
+            AcousticCard {
+                Text("加入其他设备（扫码 / USB）", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = palette.textPrimary)
                 Text(
-                    "对准电脑端 DualWave「配对 / USB」弹窗里的二维码，自动完成 X25519 + Ed25519 加密握手，零手动输入。",
+                    "扫描任意电脑、手机或平板上的 DualWave 配对二维码，自动完成 X25519 加密握手；若扫描的设备不是中枢，将自动跳转加入同一房间。",
                     fontSize = 12.sp,
                     color = palette.textSecondary,
                 )
@@ -1170,7 +1642,7 @@ private fun PairingAndAdvancedTab(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("局域网发现的电脑", fontSize = 12.sp, color = palette.textSecondary, fontWeight = FontWeight.Bold)
+                    Text("局域网发现的设备", fontSize = 12.5.sp, color = palette.textSecondary, fontWeight = FontWeight.Bold)
                     OutlinedButton(
                         onClick = { repo.refreshSnapshot() },
                         shape = RoundedCornerShape(8.dp),
@@ -1182,141 +1654,237 @@ private fun PairingAndAdvancedTab(
 
                 if (discovered.isEmpty()) {
                     Text(
-                        "正在局域网广播发现中… 请确认电脑端 DualWave 已启动并与手机同连 Wi-Fi（也可直接点上方「打开摄像头扫码」）。",
+                        "正在局域网广播发现中… 请确认目标设备（电脑、手机或平板）已启动 DualWave 并接入同一 Wi-Fi。",
                         fontSize = 12.sp,
                         color = palette.textSecondary,
                     )
                 } else {
-                    discovered.forEach { peer ->
+                    discovered.forEachIndexed { idx, peer ->
+                        if (idx > 0) {
+                            HorizontalDivider(color = palette.border, thickness = 1.dp)
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(11.dp))
-                                .background(palette.bg2)
-                                .border(1.dp, palette.border, RoundedCornerShape(11.dp))
-                                .padding(11.dp),
+                                .padding(vertical = 7.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(peer.deviceName, fontWeight = FontWeight.Bold, color = palette.textPrimary)
                                 Text(
-                                    "${peer.ip}:${peer.ctrlPort}",
-                                    fontSize = 11.sp,
+                                    "${peer.deviceName} · ${platformDisplayLabel(peer.platform)}",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = palette.textPrimary,
+                                )
+                                Text(
+                                    "${peer.ip}:${peer.ctrlPort} · ${if (peer.role == "hub") "中枢" else "房间成员"}",
+                                    fontSize = 11.5.sp,
                                     fontFamily = FontFamily.Monospace,
                                     color = palette.textSecondary,
                                 )
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Button(
-                                    enabled = !pairingBusy,
-                                    onClick = {
-                                        pairingBusy = true
-                                        scope.launch {
-                                            val res = repo.reconnectTrustedAsync(peer.ip, peer.ctrlPort, false)
-                                            pairingBusy = false
-                                            if (res.isSuccess) onConnectedJumpHome()
+                            Spacer(Modifier.width(8.dp))
+                            Button(
+                                enabled = !pairingBusy,
+                                onClick = {
+                                    pairingBusy = true
+                                    scope.launch {
+                                        val res = repo.reconnectTrustedAsync(peer.ip, peer.ctrlPort, false)
+                                        pairingBusy = false
+                                        if (res.isSuccess) {
+                                            onConnectedJumpHome()
+                                        } else {
+                                            showManualFallback = true
                                         }
-                                    },
-                                    shape = RoundedCornerShape(9.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                ) {
-                                    Text("一键重连", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                }
+                                    }
+                                },
+                                shape = RoundedCornerShape(9.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Text("一键重连", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
                 }
 
-                // Collapsible Manual Fallback (keeps screen ultra-clean!)
-                Column(
+                HorizontalDivider(color = palette.border, thickness = 1.dp)
+
+                // Collapsible Manual Fallback (6-digit PIN + Paste URI)
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(palette.bg2)
-                        .border(1.dp, palette.border, RoundedCornerShape(11.dp))
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        .clickable { showManualFallback = !showManualFallback }
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showManualFallback = !showManualFallback },
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            "手动输入 6 位 PIN 或粘贴 URI（兜底方式）",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.textSecondary,
-                        )
-                        Text(if (showManualFallback) "▴" else "▾", color = palette.textSecondary)
-                    }
+                    Text(
+                        "手动输入 6 位配对码或粘贴链接",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textSecondary,
+                    )
+                    Text(if (showManualFallback) "▴" else "▾", color = palette.textSecondary)
+                }
 
-                    AnimatedVisibility(visible = showManualFallback) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (discovered.isNotEmpty()) {
-                                OutlinedTextField(
-                                    value = manualPin,
-                                    onValueChange = { if (it.length <= 6) manualPin = it },
-                                    label = { Text("输入电脑 6 位配对码") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                                val firstPeer = discovered.first()
-                                Button(
-                                    enabled = manualPin.length == 6 && !pairingBusy,
-                                    onClick = {
-                                        pairingBusy = true
-                                        scope.launch {
-                                            val res = repo.pairLanAsync(
-                                                firstPeer.ip,
-                                                firstPeer.ctrlPort,
-                                                firstPeer.pubkeyHex,
-                                                manualPin,
-                                            )
-                                            pairingBusy = false
-                                            if (res.isSuccess) onConnectedJumpHome()
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text("用 6 位 PIN 配对 ${firstPeer.deviceName}")
-                                }
-                            }
-
+                AnimatedVisibility(visible = showManualFallback) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (discovered.isNotEmpty()) {
                             OutlinedTextField(
-                                value = qrUriInput,
-                                onValueChange = { qrUriInput = it },
-                                label = { Text("粘贴配对 URI (dualwave://pair?...)") },
+                                value = manualPin,
+                                onValueChange = { if (it.length <= 6) manualPin = it },
+                                label = { Text("输入目标设备 6 位配对码") },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            OutlinedButton(
-                                enabled = qrUriInput.isNotBlank() && !pairingBusy,
+                            val firstPeer = discovered.first()
+                            Button(
+                                enabled = manualPin.length == 6 && !pairingBusy,
                                 onClick = {
-                                    val parsed = PairingUriParser.parse(qrUriInput.trim())
-                                    if (parsed != null) {
-                                        pairingBusy = true
-                                        scope.launch {
-                                            val res = repo.pairLanAsync(parsed.ip, parsed.port, parsed.pubkeyHex, parsed.pin)
-                                            pairingBusy = false
-                                            if (res.isSuccess) onConnectedJumpHome()
-                                        }
+                                    pairingBusy = true
+                                    scope.launch {
+                                        val res = repo.pairLanAsync(
+                                            firstPeer.ip,
+                                            firstPeer.ctrlPort,
+                                            firstPeer.pubkeyHex,
+                                            manualPin,
+                                        )
+                                        pairingBusy = false
+                                        if (res.isSuccess) onConnectedJumpHome()
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text("通过 URI 加密配对")
+                                Text("用 6 位 PIN 配对 ${firstPeer.deviceName}")
                             }
+                        }
+
+                        OutlinedTextField(
+                            value = qrUriInput,
+                            onValueChange = { qrUriInput = it },
+                            label = { Text("粘贴配对链接 (dualwave://pair?v=2&...)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedButton(
+                            enabled = qrUriInput.isNotBlank() && !pairingBusy,
+                            onClick = {
+                                pairingBusy = true
+                                scope.launch {
+                                    val res = repo.pairUriAsync(qrUriInput.trim())
+                                    pairingBusy = false
+                                    if (res.isSuccess) onConnectedJumpHome()
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("通过配对链接加入")
                         }
                     }
                 }
             }
         },
         right = {
+            // Symmetric Local QR & PIN Card (so Mobile <-> Mobile and PC -> Mobile work seamlessly!)
+            AcousticCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("展示本机配对码（让其他设备连入）", fontSize = 12.5.sp, color = palette.textPrimary, fontWeight = FontWeight.Bold)
+                    TextButton(
+                        onClick = onRequestRenameLocal,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Text("改名", fontSize = 11.5.sp, color = palette.accentLink)
+                    }
+                }
+
+                if (isSourceInRoom) {
+                    Text(
+                        "本机当前作为成员连接到 $activeHubName：其他设备扫下方二维码将自动引导加入同一房间。",
+                        fontSize = 11.5.sp,
+                        color = palette.accentLink,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (qrBitmap != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(132.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color.White)
+                                .padding(6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Image(
+                                bitmap = qrBitmap,
+                                contentDescription = "本机配对二维码",
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            snap.localDeviceName,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            "${snap.localLanIp}:${snap.ctrlPort}",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            color = palette.textSecondary,
+                        )
+                        Text(
+                            snap.pairingPin,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = palette.accentLink,
+                        )
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(snap.qrUri))
+                            copiedUri = true
+                            scope.launch {
+                                delay(1800)
+                                copiedUri = false
+                            }
+                        },
+                        modifier = Modifier.weight(1.2f),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text(if (copiedUri) "已复制链接" else "复制配对链接", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = { repo.rotatePin() },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text("刷新配对码", fontSize = 12.sp)
+                    }
+                }
+            }
+
             // Shizuku Zero-Popup Card
             AcousticCard {
                 Row(
@@ -1328,7 +1896,7 @@ private fun PairingAndAdvancedTab(
                     Text("可选 · 无需 Root", fontSize = 10.5.sp, color = palette.accentLive, fontFamily = FontFamily.Monospace)
                 }
                 Text(
-                    "通过 Shizuku 权限调用 REMOTE_SUBMIX：免录屏授权弹窗、突破大部分 App 防捕获限制，并彻底静音手机外放。",
+                    "通过 Shizuku 权限调用 REMOTE_SUBMIX：免录屏授权弹窗、突破大部分 App 防捕获限制，并彻底静音本机外放。",
                     fontSize = 12.sp,
                     color = palette.textSecondary,
                 )
@@ -1364,41 +1932,126 @@ private fun PairingAndAdvancedTab(
                     }
                 }
             }
+        },
+    )
+}
 
-            // Local Reverse Pairing Card
-            AcousticCard {
-                Text("本机反向被连信息", fontSize = 12.sp, color = palette.textSecondary, fontWeight = FontWeight.Bold)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(palette.bg2)
-                        .border(1.dp, palette.border, RoundedCornerShape(11.dp))
-                        .padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column {
-                        Text("本机局域网地址", fontSize = 11.sp, color = palette.textSecondary)
-                        Text(
-                            "$localIp:$ctrlPort",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = palette.textPrimary,
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text("6 位配对码", fontSize = 11.sp, color = palette.textSecondary)
-                        Text(
-                            pin,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = palette.accentLink,
+@Composable
+private fun ShowMyQrDialog(
+    snap: MobileSnapshotDto,
+    onRotatePin: () -> Unit,
+    onRequestRenameLocal: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalDualWavePalette.current
+    val clipboard = LocalClipboardManager.current
+    val qrBitmap = remember(snap.qrUri) { QrCodeGenerator.generate(snap.qrUri, 480) }
+    var copied by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.bg1,
+        title = {
+            Text(
+                "本机配对码 · ${snap.localDeviceName}",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                color = palette.textPrimary,
+            )
+        },
+        text = {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    "用另一台手机、平板扫码，或在电脑端输入 6 位配对码 / 粘贴链接即可直接加入音频房间。",
+                    fontSize = 12.sp,
+                    color = palette.textSecondary,
+                )
+                if (qrBitmap != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(196.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White)
+                            .padding(8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Image(
+                            bitmap = qrBitmap,
+                            contentDescription = "本机配对二维码",
+                            modifier = Modifier.fillMaxSize(),
                         )
                     }
                 }
+                Text(
+                    snap.pairingPin,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = palette.accentLink,
+                )
+                Text(
+                    "${snap.localLanIp}:${snap.ctrlPort}",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    color = palette.textSecondary,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        clipboard.setText(AnnotatedString(snap.qrUri))
+                        copied = true
+                    }) {
+                        Text(if (copied) "已复制" else "复制链接", fontSize = 12.sp)
+                    }
+                    OutlinedButton(onClick = onRotatePin) {
+                        Text("刷新码", fontSize = 12.sp)
+                    }
+                    OutlinedButton(onClick = onRequestRenameLocal) {
+                        Text("改名", fontSize = 12.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) { Text("完成") }
+        },
+    )
+}
+
+@Composable
+private fun RenameDeviceDialog(
+    currentName: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    val palette = LocalDualWavePalette.current
+    var draft by remember(currentName) { mutableStateOf(currentName) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.bg1,
+        title = { Text("修改设备显示名称", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary) },
+        text = {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { if (it.length <= 32) draft = it },
+                label = { Text("房间中显示的昵称") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+        confirmButton = {
+            Button(
+                enabled = draft.trim().isNotEmpty(),
+                onClick = { onConfirm(draft.trim()) },
+            ) {
+                Text("保存")
             }
         },
     )

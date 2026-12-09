@@ -22,24 +22,30 @@ const DEFAULT_10_FREQS = [
 
 let mockState: AppSnapshot = {
   local_device_id: 1001,
-  local_device_name: "XYZ-PC",
-  local_lan_ip: "192.168.10.105",
+  local_device_name: "Desktop-PC",
+  local_platform: "windows",
+  local_lan_ip: "192.168.1.100",
   ctrl_port: 47881,
   pairing_pin: "482915",
-  qr_uri: "dualwave://pair?ip=192.168.10.105&port=47881&pin=482915&pk=mock&name=XYZ-PC",
+  qr_uri: "dualwave://pair?v=2&ip=192.168.1.100&port=47881&pin=482915&pk=mock&name=Desktop-PC",
   audio_status: {
     running: true,
     role: "hub",
-    track: "driverless_fallback",
-    virtual_locked: false,
-    virtual_device: null,
+    track: "virtual_full",
+    virtual_locked: true,
+    virtual_device: {
+      id: "dw-virt-1",
+      friendly_name: "DualWave 虚拟扬声器",
+      is_default: true,
+      virtual_kind: "dual_wave_virtual",
+    },
     target_real_device: {
       id: "realtek-1",
       friendly_name: "扬声器 (Realtek(R) Audio)",
-      is_default: true,
+      is_default: false,
       virtual_kind: null,
     },
-    fxsound_conflict: true,
+    fxsound_conflict: false,
     local_rms_db: -24.5,
     remote_rms_db: -100,
     active_exclusive_device: 1001,
@@ -48,14 +54,14 @@ let mockState: AppSnapshot = {
   },
   devices: [
     {
-      id: "realtek-1",
-      friendly_name: "扬声器 (Realtek(R) Audio)",
+      id: "dw-virt-1",
+      friendly_name: "DualWave 虚拟扬声器",
       is_default: true,
-      virtual_kind: null,
+      virtual_kind: "dual_wave_virtual",
     },
     {
-      id: "nvidia-1",
-      friendly_name: "XG27UCGR (NVIDIA High Definition Audio)",
+      id: "realtek-1",
+      friendly_name: "扬声器 (Realtek(R) Audio)",
       is_default: false,
       virtual_kind: null,
     },
@@ -79,7 +85,7 @@ let mockState: AppSnapshot = {
     bass_boost: 4.7,
   },
   arbiter: {
-    mode: "exclusive",
+    mode: "simultaneous_mix",
     policy: "last_active_wins",
     noise_floor_db: -48,
     debounce_ms: 350,
@@ -98,6 +104,27 @@ let mockState: AppSnapshot = {
   presets: ["Default", "General", "Music", "Gaming", "Movies", "Voice", "Bass Boost"],
   headphone_bindings: {},
   active_peer: null,
+  active_peers: [],
+  hub_device_id: 1001,
+  room_members: [
+    {
+      device_id: 1001,
+      device_name: "Desktop-PC",
+      platform: "windows",
+      role: "hub",
+      transport: "lan_wifi",
+      lan_ip: "192.168.1.100",
+      ctrl_port: 47881,
+      pubkey_hex: "mock",
+      volume: 1.0,
+      muted: false,
+      online: true,
+    },
+  ],
+  connected_count: 0,
+  max_room_members: 6,
+  hub_offline: false,
+  hub_reconnect_sec: 0,
   discovered_peers: [],
   usb_devices: [],
   pc_volume: 1.0,
@@ -115,7 +142,7 @@ let mockState: AppSnapshot = {
     color_scheme: "system",
     ui_style: "acoustic_studio",
     default_lite_view: false,
-    dismissed_multipoint_notice: false,
+    dismissed_multipoint_notice: true,
     auto_virtual_driver_declined: false,
     extensions: {},
   },
@@ -133,14 +160,22 @@ export const api = {
     if (!isTauri()) {
       const t = Date.now() / 350;
       const spec = mockState.spectrum.map((_, i) =>
-        mockState.dsp.power ? Math.max(0.05, Math.min(0.95, 0.32 + 0.28 * Math.sin(t + i * 0.65))) : 0.02
+        mockState.dsp.power
+          ? Math.max(0.05, Math.min(0.95, 0.32 + 0.28 * Math.sin(t + i * 0.65)))
+          : 0.02
       );
+      const localDb = mockState.dsp.power ? -22 + Math.sin(t) * 6 : -100;
       return {
-        local_rms_db: mockState.dsp.power ? -22 + Math.sin(t) * 6 : -100,
+        local_rms_db: localDb,
         remote_rms_db: -100,
+        member_rms_db: { [String(mockState.local_device_id)]: localDb },
         active_exclusive_device: mockState.audio_status.active_exclusive_device,
         spectrum: spec,
         active_peer: mockState.active_peer,
+        hub_device_id: mockState.hub_device_id,
+        connected_count: mockState.connected_count,
+        hub_offline: mockState.hub_offline,
+        hub_reconnect_sec: mockState.hub_reconnect_sec,
         fxsound_conflict: mockState.audio_status.fxsound_conflict,
         track: mockState.audio_status.track,
         virtual_locked: mockState.audio_status.virtual_locked,
@@ -174,6 +209,30 @@ export const api = {
     return invoke<AppSnapshot>("set_role", { role });
   },
 
+  async setHubDevice(deviceId: number): Promise<AppSnapshot> {
+    if (!isTauri()) {
+      mockState.hub_device_id = deviceId;
+      mockState.audio_status.role = deviceId === mockState.local_device_id ? "hub" : "source";
+      mockState.room_members = mockState.room_members.map((m) => ({
+        ...m,
+        role: m.device_id === deviceId ? "hub" : "source",
+      }));
+      return structuredClone(mockState);
+    }
+    return invoke<AppSnapshot>("set_hub_device", { deviceId });
+  },
+
+  async takeoverAsHub(): Promise<AppSnapshot> {
+    if (!isTauri()) {
+      mockState.hub_offline = false;
+      mockState.hub_reconnect_sec = 0;
+      mockState.hub_device_id = mockState.local_device_id;
+      mockState.audio_status.role = "hub";
+      return structuredClone(mockState);
+    }
+    return invoke<AppSnapshot>("takeover_as_hub");
+  },
+
   async setMode(mode: DualMode): Promise<AppSnapshot> {
     if (!isTauri()) {
       mockState.arbiter.mode = mode;
@@ -198,46 +257,62 @@ export const api = {
     await invoke<void>("set_arbiter_config_live", { config });
   },
 
-  async setChannelVolume(
-    isLocal: boolean,
-    gain: number,
-    muted: boolean
-  ): Promise<AppSnapshot> {
+  async setMemberVolume(deviceId: number, gain: number, muted: boolean): Promise<AppSnapshot> {
     if (!isTauri()) {
-      if (isLocal) {
+      mockState.room_members = mockState.room_members.map((m) =>
+        m.device_id === deviceId ? { ...m, volume: gain, muted } : m
+      );
+      if (deviceId === mockState.local_device_id) {
         mockState.pc_volume = gain;
         mockState.pc_muted = muted;
-      } else {
-        mockState.remote_volume = gain;
-        mockState.remote_muted = muted;
       }
       return structuredClone(mockState);
     }
+    return invoke<AppSnapshot>("set_member_volume", { deviceId, gain, muted });
+  },
+
+  async setMemberVolumeLive(deviceId: number, gain: number, muted: boolean): Promise<void> {
+    if (!isTauri()) {
+      mockState.room_members = mockState.room_members.map((m) =>
+        m.device_id === deviceId ? { ...m, volume: gain, muted } : m
+      );
+      return;
+    }
+    await invoke<void>("set_member_volume_live", { deviceId, gain, muted });
+  },
+
+  async setChannelVolume(isLocal: boolean, gain: number, muted: boolean): Promise<AppSnapshot> {
+    if (!isTauri()) return structuredClone(mockState);
     return invoke<AppSnapshot>("set_channel_volume", { isLocal, gain, muted });
   },
 
   async setChannelVolumeLive(isLocal: boolean, gain: number, muted: boolean): Promise<void> {
-    if (!isTauri()) {
-      if (isLocal) {
-        mockState.pc_volume = gain;
-        mockState.pc_muted = muted;
-      } else {
-        mockState.remote_volume = gain;
-        mockState.remote_muted = muted;
-      }
-      return;
-    }
+    if (!isTauri()) return;
     await invoke<void>("set_channel_volume_live", { isLocal, gain, muted });
   },
 
-  async forceActiveDevice(isLocal: boolean): Promise<AppSnapshot> {
+  async forceActiveMember(deviceId: number): Promise<AppSnapshot> {
     if (!isTauri()) {
-      mockState.audio_status.active_exclusive_device = isLocal
-        ? mockState.local_device_id
-        : mockState.active_peer?.peer_device_id ?? null;
+      mockState.audio_status.active_exclusive_device = deviceId;
       return structuredClone(mockState);
     }
+    return invoke<AppSnapshot>("force_active_member", { deviceId });
+  },
+
+  async forceActiveDevice(isLocal: boolean): Promise<AppSnapshot> {
+    if (!isTauri()) return structuredClone(mockState);
     return invoke<AppSnapshot>("force_active_device", { isLocal });
+  },
+
+  async renameDevice(deviceId: number, name: string): Promise<AppSnapshot> {
+    if (!isTauri()) {
+      if (deviceId === mockState.local_device_id) mockState.local_device_name = name;
+      mockState.room_members = mockState.room_members.map((m) =>
+        m.device_id === deviceId ? { ...m, device_name: name } : m
+      );
+      return structuredClone(mockState);
+    }
+    return invoke<AppSnapshot>("rename_device", { deviceId, name });
   },
 
   async setDspSettings(settings: DspSettings): Promise<AppSnapshot> {
@@ -359,17 +434,41 @@ export const api = {
     return invoke<AppSnapshot>("pair_with_peer", { ip, port, pubkeyHex, pin });
   },
 
+  async pairWithUri(uri: string): Promise<AppSnapshot> {
+    if (!isTauri()) return structuredClone(mockState);
+    return invoke<AppSnapshot>("pair_with_uri", { uri });
+  },
+
   async connectUsbTunnel(serial: string): Promise<AppSnapshot> {
     if (!isTauri()) return structuredClone(mockState);
     return invoke<AppSnapshot>("connect_usb_tunnel", { serial });
   },
 
-  async disconnectPeer(): Promise<AppSnapshot> {
+  async disconnectMember(deviceId: number): Promise<AppSnapshot> {
     if (!isTauri()) {
-      mockState.active_peer = null;
+      mockState.room_members = mockState.room_members.filter((m) => m.device_id !== deviceId);
+      mockState.connected_count = Math.max(0, mockState.room_members.length - 1);
       return structuredClone(mockState);
     }
-    return invoke<AppSnapshot>("disconnect_peer");
+    return invoke<AppSnapshot>("disconnect_member", { deviceId });
+  },
+
+  async disconnectAll(): Promise<AppSnapshot> {
+    if (!isTauri()) {
+      mockState.active_peer = null;
+      mockState.active_peers = [];
+      mockState.connected_count = 0;
+      mockState.hub_offline = false;
+      mockState.room_members = mockState.room_members.filter(
+        (m) => m.device_id === mockState.local_device_id
+      );
+      return structuredClone(mockState);
+    }
+    return invoke<AppSnapshot>("disconnect_all");
+  },
+
+  async disconnectPeer(): Promise<AppSnapshot> {
+    return this.disconnectAll();
   },
 
   async rotatePairingPin(): Promise<AppSnapshot> {

@@ -1,8 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { CloseConfirmDialog } from "./components/CloseConfirmDialog";
+import {
+  AlertIcon,
+  CloseIcon,
+  EditIcon,
+  HeadphonesIcon,
+  LinkIcon,
+  LockIcon,
+  PlatformIcon,
+  PowerIcon,
+  QrIcon,
+  SettingsIcon,
+  SwapIcon,
+  UnlockIcon,
+  UsbIcon,
+  VolumeMuteIcon,
+} from "./components/Icons";
 import { MultipointNoticeDialog } from "./components/MultipointNoticeDialog";
-import { PairingDialog } from "./components/PairingDialog";
+import { PairingDialog, type PairingTab } from "./components/PairingDialog";
 import { FreqInput, NumericBadge, PrecisionSlider } from "./components/PrecisionControls";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { SpectrumCanvas } from "./components/SpectrumCanvas";
@@ -68,20 +84,18 @@ export function App() {
   const [liteView, setLiteView] = useState<boolean>(false);
   const [flipEqControls, setFlipEqControls] = useState<boolean>(false);
   const [pairOpen, setPairOpen] = useState<boolean>(false);
+  const [pairTab, setPairTab] = useState<PairingTab>("show");
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [closeConfirmOpen, setCloseConfirmOpen] = useState<boolean>(false);
   const [installingVirtual, setInstallingVirtual] = useState<boolean>(false);
   const initializedViewRef = useRef<boolean>(false);
 
   const bandsRef = useRef<number[]>(new Array(10).fill(0));
-  const pcMeterRef = useRef<HTMLDivElement | null>(null);
-  const remoteMeterRef = useRef<HTMLDivElement | null>(null);
-  const pcDotRef = useRef<HTMLSpanElement | null>(null);
-  const remoteDotRef = useRef<HTMLSpanElement | null>(null);
+  const memberMeterRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const memberDotRefs = useRef<Record<number, HTMLSpanElement | null>>({});
   const lastDiscreteRef = useRef<string>("");
   const lastRemoteSyncRevRef = useRef<number>(-1);
   const remoteSyncPendingRef = useRef<boolean>(false);
-  const lastPeerIdRef = useRef<number | null>(null);
   const volDraggingRef = useRef<boolean>(false);
   const arbDraggingRef = useRef<boolean>(false);
   const [modeSyncFlash, setModeSyncFlash] = useState<boolean>(false);
@@ -90,10 +104,10 @@ export function App() {
   const volFlashTimerRef = useRef<number | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetryTick | null>(null);
 
-  // Trailing 28ms throttlers for ultra-fast zero-COM-enumeration live IPC during slider drags
+  // Trailing 28ms throttlers for zero-lag live IPC during slider drags
   const dspPendingRef = useRef<DspSettings | null>(null);
   const dspTimerRef = useRef<number | null>(null);
-  const volPendingRef = useRef<{ isLocal: boolean; gain: number; muted: boolean } | null>(null);
+  const volPendingRef = useRef<{ deviceId: number; gain: number; muted: boolean } | null>(null);
   const volTimerRef = useRef<number | null>(null);
   const arbPendingRef = useRef<AppSnapshot["arbiter"] | null>(null);
   const arbTimerRef = useRef<number | null>(null);
@@ -111,6 +125,11 @@ export function App() {
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
+  }, []);
+
+  const openPairing = useCallback((tab: PairingTab) => {
+    setPairTab(tab);
+    setPairOpen(true);
   }, []);
 
   const refreshSnapshot = useCallback(async () => {
@@ -138,7 +157,7 @@ export function App() {
     refreshSnapshot();
   }, [refreshSnapshot]);
 
-  // Listen for native window close request when "remember_close_choice" is false
+  // Listen for native window close request & driver notices
   useEffect(() => {
     let unlistenClose: (() => void) | null = null;
     let unlistenDriver: (() => void) | null = null;
@@ -165,46 +184,42 @@ export function App() {
     };
   }, [refreshSnapshot, showToast]);
 
-  // 25fps lightweight telemetry loop: updates spectrum canvas & RMS meter bars directly via refs
-  // (0 React re-renders during steady playback/dragging; only triggers state update on discrete changes!)
+  // 25fps lightweight telemetry loop: updates spectrum & per-member RMS meter refs directly (0 React re-renders!)
   useEffect(() => {
     const timer = window.setInterval(async () => {
       try {
         const tick = await api.getTelemetry();
         bandsRef.current = tick.spectrum;
 
-        if (pcMeterRef.current) {
-          pcMeterRef.current.style.transform = `scaleX(${dbToMeterScale(tick.local_rms_db)})`;
+        // Direct DOM meter update for every room member
+        const rmsMap = tick.member_rms_db ?? {};
+        for (const [idStr, el] of Object.entries(memberMeterRefs.current)) {
+          if (!el) continue;
+          const db = rmsMap[idStr] ?? -100;
+          el.style.transform = `scaleX(${dbToMeterScale(db)})`;
         }
-        if (remoteMeterRef.current) {
-          remoteMeterRef.current.style.transform = `scaleX(${dbToMeterScale(tick.remote_rms_db)})`;
-        }
-        if (pcDotRef.current) {
-          pcDotRef.current.classList.toggle("live", tick.local_rms_db > -48);
-        }
-        if (remoteDotRef.current) {
-          remoteDotRef.current.classList.toggle("live", tick.remote_rms_db > -48);
+        for (const [idStr, dot] of Object.entries(memberDotRefs.current)) {
+          if (!dot) continue;
+          const db = rmsMap[idStr] ?? -100;
+          dot.classList.toggle("live", db > -48);
         }
 
-        const discreteKey = `${tick.active_exclusive_device ?? ""}|${tick.active_peer?.peer_device_id ?? ""}|${tick.active_peer?.transport ?? ""}|${tick.fxsound_conflict}|${tick.track}|${tick.virtual_locked}|${tick.virtual_device_name ?? ""}|${tick.mode}|${tick.role}|${tick.dsp_power}|${tick.latency_tier}`;
-        const prevPeerId = lastPeerIdRef.current;
-        const curPeerId = tick.active_peer?.peer_device_id ?? null;
-        if (lastDiscreteRef.current !== "" && prevPeerId === null && curPeerId !== null) {
-          showToast(`已连接 ${tick.active_peer?.peer_name ?? "手机"}，已下发电脑端配置基准`);
-        }
-        lastPeerIdRef.current = curPeerId;
+        const discreteKey = `${tick.active_exclusive_device ?? ""}|${tick.connected_count}|${tick.hub_device_id}|${tick.hub_offline}|${tick.hub_reconnect_sec}|${tick.fxsound_conflict}|${tick.track}|${tick.virtual_locked}|${tick.virtual_device_name ?? ""}|${tick.mode}|${tick.role}|${tick.dsp_power}|${tick.latency_tier}`;
 
-        if (lastRemoteSyncRevRef.current !== -1 && tick.remote_sync_rev !== lastRemoteSyncRevRef.current) {
+        if (
+          lastRemoteSyncRevRef.current !== -1 &&
+          tick.remote_sync_rev !== lastRemoteSyncRevRef.current
+        ) {
           remoteSyncPendingRef.current = true;
           const kind = tick.last_sync_kind ?? "";
           if (kind === "volume") {
             setVolSyncFlash(true);
             if (volFlashTimerRef.current !== null) window.clearTimeout(volFlashTimerRef.current);
-            volFlashTimerRef.current = window.setTimeout(() => setVolSyncFlash(false), 880);
-          } else {
+            volFlashTimerRef.current = window.setTimeout(() => setVolSyncFlash(false), 820);
+          } else if (kind !== "standby") {
             setModeSyncFlash(true);
             if (modeFlashTimerRef.current !== null) window.clearTimeout(modeFlashTimerRef.current);
-            modeFlashTimerRef.current = window.setTimeout(() => setModeSyncFlash(false), 880);
+            modeFlashTimerRef.current = window.setTimeout(() => setModeSyncFlash(false), 820);
           }
           if (tick.last_sync_note) {
             showToast(tick.last_sync_note);
@@ -212,8 +227,6 @@ export function App() {
         }
         lastRemoteSyncRevRef.current = tick.remote_sync_rev;
 
-        // Flush full snapshot ONLY when a remote update occurred and user is not mid-drag
-        // (avoids redundant COM device enumeration during local desktop slider drags).
         if (remoteSyncPendingRef.current && !volDraggingRef.current && !arbDraggingRef.current) {
           remoteSyncPendingRef.current = false;
           api
@@ -223,10 +236,6 @@ export function App() {
                 if (!cur) return fresh;
                 return {
                   ...fresh,
-                  pc_volume: volDraggingRef.current ? cur.pc_volume : fresh.pc_volume,
-                  pc_muted: volDraggingRef.current ? cur.pc_muted : fresh.pc_muted,
-                  remote_volume: volDraggingRef.current ? cur.remote_volume : fresh.remote_volume,
-                  remote_muted: volDraggingRef.current ? cur.remote_muted : fresh.remote_muted,
                   arbiter: arbDraggingRef.current ? cur.arbiter : fresh.arbiter,
                 };
               });
@@ -238,25 +247,23 @@ export function App() {
           const prevKey = lastDiscreteRef.current;
           lastDiscreteRef.current = discreteKey;
           setTelemetry(tick);
-          // Sync discrete backend mutations (tray menu, global hotkeys, mobile control sync, virtual lock)
           if (prevKey !== "") {
             setSnap((prev) => {
               if (!prev) return prev;
-              const peerChanged =
-                prev.active_peer?.peer_device_id !== tick.active_peer?.peer_device_id ||
-                prev.active_peer?.transport !== tick.active_peer?.transport;
-              const needUpdate =
-                peerChanged ||
-                prev.arbiter.mode !== tick.mode ||
-                prev.audio_status.role !== tick.role ||
-                prev.dsp.power !== tick.dsp_power ||
-                prev.audio_status.latency_tier !== tick.latency_tier ||
-                prev.audio_status.track !== tick.track ||
-                prev.audio_status.virtual_locked !== tick.virtual_locked;
-              if (!needUpdate) return prev;
+              const topologyChanged =
+                prev.connected_count !== tick.connected_count ||
+                prev.hub_device_id !== tick.hub_device_id ||
+                prev.hub_offline !== tick.hub_offline;
+              if (topologyChanged) {
+                remoteSyncPendingRef.current = true;
+              }
               return {
                 ...prev,
                 active_peer: tick.active_peer,
+                hub_device_id: tick.hub_device_id,
+                connected_count: tick.connected_count,
+                hub_offline: tick.hub_offline,
+                hub_reconnect_sec: tick.hub_reconnect_sec,
                 arbiter: { ...prev.arbiter, mode: tick.mode },
                 dsp: { ...prev.dsp, power: tick.dsp_power },
                 audio_status: {
@@ -276,12 +283,13 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [showToast]);
 
-  // Periodic peer & device refresh when pairing dialog is open
+  // Refresh LAN discovered peers while in standby or when pairing dialog is open
+  const isStandby = snap ? snap.connected_count === 0 && !snap.hub_offline : true;
   useEffect(() => {
-    if (!pairOpen) return;
-    const t = window.setInterval(() => refreshSnapshot(), 1500);
+    if (!pairOpen && !isStandby) return;
+    const t = window.setInterval(() => refreshSnapshot(), pairOpen ? 1500 : 3000);
     return () => window.clearInterval(t);
-  }, [pairOpen, refreshSnapshot]);
+  }, [pairOpen, isStandby, refreshSnapshot]);
 
   const handleUpdatePreferences = async (next: AppPreferences) => {
     applyAppearanceDom(next.color_scheme, next.ui_style);
@@ -337,25 +345,33 @@ export function App() {
     [flushDspLive]
   );
 
-  const updateVolumeLive = useCallback(
-    (isLocal: boolean, gain: number, muted: boolean, immediate = false) => {
-      volDraggingRef.current = !immediate;
+  const updateMemberVolumeLive = useCallback(
+    (deviceId: number, gain: number, muted: boolean, commit = false) => {
+      volDraggingRef.current = !commit;
       const clamped = Math.max(0, Math.min(1.5, gain));
       setSnap((prev) => {
         if (!prev) return prev;
-        return isLocal
-          ? { ...prev, pc_volume: clamped, pc_muted: muted }
-          : { ...prev, remote_volume: clamped, remote_muted: muted };
+        return {
+          ...prev,
+          room_members: prev.room_members.map((m) =>
+            m.device_id === deviceId ? { ...m, volume: clamped, muted } : m
+          ),
+        };
       });
-      volPendingRef.current = { isLocal, gain: clamped, muted };
-      if (immediate) {
+      volPendingRef.current = { deviceId, gain: clamped, muted };
+      if (commit) {
         if (volTimerRef.current !== null) {
           window.clearTimeout(volTimerRef.current);
           volTimerRef.current = null;
         }
         const p = volPendingRef.current;
         volPendingRef.current = null;
-        if (p) api.setChannelVolumeLive(p.isLocal, p.gain, p.muted).catch(() => {});
+        if (p) {
+          api
+            .setMemberVolume(p.deviceId, p.gain, p.muted)
+            .then(setSnap)
+            .catch(() => {});
+        }
         return;
       }
       if (volTimerRef.current === null) {
@@ -363,7 +379,7 @@ export function App() {
           volTimerRef.current = null;
           const p = volPendingRef.current;
           volPendingRef.current = null;
-          if (p) api.setChannelVolumeLive(p.isLocal, p.gain, p.muted).catch(() => {});
+          if (p) api.setMemberVolumeLive(p.deviceId, p.gain, p.muted).catch(() => {});
         }, 28);
       }
     },
@@ -371,20 +387,25 @@ export function App() {
   );
 
   const updateArbiterLive = useCallback(
-    (updater: (prev: AppSnapshot["arbiter"]) => AppSnapshot["arbiter"], immediate = false) => {
-      arbDraggingRef.current = !immediate;
+    (updater: (prev: AppSnapshot["arbiter"]) => AppSnapshot["arbiter"], commit = false) => {
+      arbDraggingRef.current = !commit;
       setSnap((prev) => {
         if (!prev) return prev;
         const nextArb = updater(prev.arbiter);
         arbPendingRef.current = nextArb;
-        if (immediate) {
+        if (commit) {
           if (arbTimerRef.current !== null) {
             window.clearTimeout(arbTimerRef.current);
             arbTimerRef.current = null;
           }
           const payload = arbPendingRef.current;
           arbPendingRef.current = null;
-          if (payload) api.setArbiterConfigLive(payload).catch(() => {});
+          if (payload) {
+            api
+              .setArbiterConfig(payload)
+              .then(setSnap)
+              .catch(() => {});
+          }
         } else if (arbTimerRef.current === null) {
           arbTimerRef.current = window.setTimeout(() => {
             arbTimerRef.current = null;
@@ -420,13 +441,25 @@ export function App() {
   const handlePolicySelect = async (value: string) => {
     if (!snap) return;
     let policy: ArbitrationPolicy = "last_active_wins";
-    if (value === "first_hold") policy = "first_hold";
-    else if (value === "primary_pc") policy = { primary_priority: snap.local_device_id };
-    else if (value === "primary_remote" && snap.active_peer) {
-      policy = { primary_priority: snap.active_peer.peer_device_id };
+    if (value === "first_hold") {
+      policy = "first_hold";
+    } else if (value.startsWith("priority:")) {
+      const id = Number(value.slice("priority:".length));
+      if (Number.isFinite(id)) policy = { primary_priority: id };
     }
     const updated = await api.setArbiterConfig({ ...snap.arbiter, policy });
     setSnap(updated);
+  };
+
+  const handleRenameMember = async (deviceId: number, currentName: string) => {
+    const next = window.prompt("修改设备在房间中的显示名称：", currentName);
+    if (!next || !next.trim() || next.trim() === currentName) return;
+    try {
+      setSnap(await api.renameDevice(deviceId, next.trim()));
+      showToast(`已将设备更名为「${next.trim()}」`);
+    } catch (e) {
+      showToast(String(e));
+    }
   };
 
   const handleSavePreset = async () => {
@@ -487,7 +520,7 @@ export function App() {
   if (loading) {
     return (
       <div className="app-shell">
-        <div className="card">正在初始化 DualWave 音频中枢与 1:1 FxSound DSP 引擎…</div>
+        <div className="card">正在初始化 DualWave 音频引擎与 1:1 FxSound DSP…</div>
       </div>
     );
   }
@@ -505,10 +538,7 @@ export function App() {
     );
   }
 
-  const localRms = telemetry?.local_rms_db ?? snap.audio_status.local_rms_db;
-  const remoteRms = telemetry?.remote_rms_db ?? snap.audio_status.remote_rms_db;
   const activeDev = telemetry?.active_exclusive_device ?? snap.audio_status.active_exclusive_device;
-  const activePeer = telemetry?.active_peer ?? snap.active_peer;
   const fxsoundConflict = telemetry?.fxsound_conflict ?? snap.audio_status.fxsound_conflict;
   const track = telemetry?.track ?? snap.audio_status.track;
   const virtualLocked = telemetry?.virtual_locked ?? snap.audio_status.virtual_locked;
@@ -521,18 +551,73 @@ export function App() {
         .replace(/^FxSound Speakers.*$/i, "DualWave 虚拟扬声器")
     : "DualWave 虚拟扬声器";
 
+  const isConnected = snap.connected_count > 0;
+  const showRoomDeck = isConnected || snap.hub_offline;
+  const isLocalHub = snap.hub_device_id === snap.local_device_id;
+  const activeHubMember = snap.room_members.find((m) => m.device_id === snap.hub_device_id);
+  const activeHubName = activeHubMember?.device_name ?? snap.local_device_name;
+  const memberCount = snap.room_members.length;
+  const rmsMap = telemetry?.member_rms_db ?? {};
+
   const realDevices = snap.devices.filter((d) => d.virtual_kind === null);
+  const currentRealId = snap.audio_status.target_real_device?.id ?? "";
+  const boundPreset = currentRealId ? snap.headphone_bindings[currentRealId] : undefined;
+
   const policyValue =
     snap.arbiter.policy === "last_active_wins"
       ? "last_active_wins"
       : snap.arbiter.policy === "first_hold"
         ? "first_hold"
-        : snap.arbiter.policy.primary_priority === snap.local_device_id
-          ? "primary_pc"
-          : "primary_remote";
+        : `priority:${snap.arbiter.policy.primary_priority}`;
 
-  const currentRealId = snap.audio_status.target_real_device?.id ?? "";
-  const boundPreset = currentRealId ? snap.headphone_bindings[currentRealId] : undefined;
+  const duckTriggerValue =
+    snap.arbiter.ducking.trigger_device_id === null
+      ? "any_remote"
+      : `dev:${snap.arbiter.ducking.trigger_device_id}`;
+
+  const renderVirtualSpeakerBar = () => (
+    <div className={`vs-status-bar ${virtualLocked ? "ok" : "warn"}`}>
+      <span className="vs-status-text">
+        {virtualLocked ? (
+          isConnected && !isLocalHub ? (
+            <>
+              <VolumeMuteIcon size={13} className="inline-ico" />
+              <strong>电脑物理外放已静音</strong> · 已锁定 {shortVirtualName} 专供无损发往{" "}
+              {activeHubName}
+            </>
+          ) : (
+            <>
+              <LockIcon size={13} className="inline-ico" />
+              <strong>已锁定 {shortVirtualName}</strong> · 全局音频调度与 1:1 DSP 已接管
+            </>
+          )
+        ) : snap.prefer_virtual ? (
+          <>
+            <AlertIcon size={13} className="inline-ico" />
+            尚未新增内置虚拟扬声器，传往其他设备时本机外放会同时出声
+          </>
+        ) : (
+          <>
+            <AlertIcon size={13} className="inline-ico" />
+            已关闭虚拟扬声器锁定，传往其他设备时本机外放会同时发声
+          </>
+        )}
+      </span>
+      {!hasBuiltInVirtual ? (
+        <button
+          type="button"
+          className="btn primary"
+          style={{ padding: "4px 10px", fontSize: 12 }}
+          disabled={installingVirtual}
+          onClick={handleInstallVirtualSpeaker}
+        >
+          {installingVirtual ? "新增中…" : "自动新增虚拟扬声器"}
+        </button>
+      ) : (
+        <span className="vs-whql-tag">内置 WHQL</span>
+      )}
+    </div>
+  );
 
   return (
     <div className={`app-shell ${liteView ? "lite" : ""}`}>
@@ -546,16 +631,18 @@ export function App() {
             title={snap.dsp.power ? "关闭 DSP 音效" : "开启 DSP 音效"}
             onClick={async () => setSnap(await api.setPower(!snap.dsp.power))}
           >
-            ⏻
+            <PowerIcon size={16} />
           </button>
           <div className="brand-title">
             <span className="brand-name">DualWave</span>
             <span className="brand-sub">
-              {virtualLocked
-                ? snap.audio_status.role === "source"
-                  ? "虚拟扬声器已自动锁定 · 电脑物理外放静音，仅无损发往手机耳机"
-                  : "虚拟扬声器已自动锁定（PC+安卓全局 1:1 FxSound DSP · 退出自动恢复）"
-                : "免驱会话控音模式（开启虚拟扬声器锁定可防电脑外放漏音）"}
+              {isConnected
+                ? isLocalHub
+                  ? `当前中枢：${snap.local_device_name} · ${memberCount} 台设备同房同步`
+                  : `已加入房间 · 音频正无损发往中枢 ${activeHubName}`
+                : virtualLocked
+                  ? `${snap.local_device_name} · 本地 1:1 FxSound DSP 就绪（连接任意设备后展开多设备调度）`
+                  : `${snap.local_device_name} · 免驱模式（建议开启虚拟扬声器锁定）`}
             </span>
           </div>
         </div>
@@ -565,32 +652,40 @@ export function App() {
             className={`pill ${virtualLocked ? "usb" : ""}`}
             title={
               virtualLocked
-                ? `已自动锁定 Windows 默认输出至：${lockedVirtualName}（退出软件自动恢复原扬声器）`
+                ? `已自动锁定 Windows 默认输出至：${lockedVirtualName}（退出自动恢复）`
                 : "当前未锁定虚拟扬声器"
             }
           >
-            {virtualLocked ? `🔒 ${shortVirtualName}` : "🔓 未锁定虚拟扬声器"}
+            {virtualLocked ? <LockIcon size={12} /> : <UnlockIcon size={12} />}
+            {virtualLocked ? shortVirtualName : "未锁定虚拟扬声器"}
           </span>
 
           <span
             className={`pill ${
-              activePeer ? (activePeer.transport === "usb_wired" ? "usb" : "connected") : ""
+              snap.hub_offline ? "warn" : isConnected ? "connected" : ""
             }`}
           >
             <span
               className={`dot ${
-                activePeer ? (activePeer.transport === "usb_wired" ? "live" : "link") : ""
+                snap.hub_offline ? "warn" : isConnected ? "live" : ""
               }`}
             />
-            {activePeer
-              ? `${activePeer.peer_name} · ${
-                  activePeer.transport === "usb_wired" ? "USB 有线" : "Wi-Fi LAN"
-                }`
-              : "未连接手机"}
+            {snap.hub_offline
+              ? `中枢离线 · 重连中 (${snap.hub_reconnect_sec}s)`
+              : isConnected
+                ? `房间在线 ${memberCount} / ${snap.max_room_members}`
+                : "待机 · 未连接设备"}
           </span>
 
-          <button type="button" className="btn primary" onClick={() => setPairOpen(true)}>
-            {activePeer ? "连接管理" : "配对 / USB"}
+          <button
+            type="button"
+            className="btn primary"
+            onClick={() => openPairing("show")}
+          >
+            <span className="btn-inline">
+              <QrIcon size={13} />
+              {isConnected ? "连接 / 成员" : "配对 / 连接"}
+            </span>
           </button>
 
           <button type="button" className="btn" onClick={toggleView}>
@@ -598,7 +693,10 @@ export function App() {
           </button>
 
           <button type="button" className="btn" onClick={() => setSettingsOpen(true)}>
-            ⚙ 设置
+            <span className="btn-inline">
+              <SettingsIcon size={13} />
+              设置
+            </span>
           </button>
         </div>
       </header>
@@ -608,10 +706,11 @@ export function App() {
       {snap.audio_status.last_error && (
         <div className="banner error">音频通道提醒：{snap.audio_status.last_error}</div>
       )}
-      {fxsoundConflict && track !== "virtual_full" && snap.audio_status.role === "hub" && (
+      {fxsoundConflict && track !== "virtual_full" && isLocalHub && (
         <div className="banner">
           <span>
-            检测到原版 <strong>FxSound.exe</strong> 正在运行，当前自动使用免驱模式避免冲突；退出原版 FxSound 后即可一键接管虚拟声卡启用完整全局 DSP。
+            检测到原版 <strong>FxSound.exe</strong>{" "}
+            正在运行，当前自动使用免驱模式避免冲突；退出原版 FxSound 后即可接管虚拟扬声器。
           </span>
           <button
             type="button"
@@ -623,159 +722,384 @@ export function App() {
         </div>
       )}
 
-      {/* Dual-Mode & Device Routing Deck */}
-      <section className="dual-deck">
-        {/* Card 1: Dual Mode & Role */}
-        <div className={`card${modeSyncFlash ? " sync-flash" : ""}`}>
-          <div className="card-header">
-            <div className="card-title-group">
-              <span className="card-title">双模切换与中枢角色</span>
-              <span
-                className={`sync-pill${activePeer ? " synced" : ""}`}
-                title={
-                  activePeer
-                    ? "已与手机端实时双向同步（建连时以电脑端为准对齐）"
-                    : "未连接手机，当前修改仅保存在本机"
-                }
-              >
-                <span className="sync-dot" />
-                {activePeer ? "已同步" : "本地"}
+      {/* Hub Offline Recovery Banner */}
+      {snap.hub_offline && (
+        <div className="banner hub-offline-banner">
+          <div className="row" style={{ gap: 8 }}>
+            <AlertIcon size={16} />
+            <div>
+              <strong>耳机中枢已意外离线</strong>
+              <span className="muted" style={{ marginLeft: 8 }}>
+                正在自动重连（剩余{" "}
+                <span className="tabular">{snap.hub_reconnect_sec}s</span>），或由本机立即接管中枢
               </span>
             </div>
-            <select
-              aria-label="延迟档位"
-              className="field tier-select"
-              value={snap.audio_status.latency_tier}
-              onChange={async (e) =>
-                setSnap(await api.setLatencyTier(e.target.value as LatencyTier))
-              }
-            >
-              <option value="esports_low_latency">电竞 5ms · 16-bit 无损</option>
-              <option value="balanced">均衡 5ms · 无损抗抖动</option>
-              <option value="hi_fi">母带 4ms · 24-bit 无损</option>
-            </select>
           </div>
-
-          <div className="segmented" role="group" aria-label="双模模式">
+          <div className="row" style={{ gap: 6, flexShrink: 0 }}>
             <button
               type="button"
-              className={snap.arbiter.mode === "exclusive" ? "selected dsp-accent" : ""}
-              onClick={async () => setSnap(await api.setMode("exclusive"))}
+              className="btn primary"
+              onClick={async () => {
+                setSnap(await api.takeoverAsHub());
+                showToast("已由本机接管成为新的音频中枢");
+              }}
             >
-              模式一：谁发声切谁（独占）
+              改由本机接管中枢
             </button>
             <button
               type="button"
-              className={snap.arbiter.mode === "simultaneous_mix" ? "selected dsp-accent" : ""}
-              onClick={async () => setSnap(await api.setMode("simultaneous_mix"))}
+              className="btn"
+              onClick={async () => {
+                setSnap(await api.disconnectAll());
+              }}
             >
-              模式二：双设备同时发声
+              断开返回待机
             </button>
           </div>
+        </div>
+      )}
 
-          <div className="segmented" role="group" aria-label="音频中枢角色">
-            <button
-              type="button"
-              className={snap.audio_status.role === "hub" ? "selected" : ""}
-              onClick={async () => setSnap(await api.setRole("hub"))}
-            >
-              耳机连电脑（PC 做中枢）
-            </button>
-            <button
-              type="button"
-              className={snap.audio_status.role === "source" ? "selected" : ""}
-              onClick={async () => setSnap(await api.setRole("source"))}
-            >
-              耳机连手机（PC 发往安卓）
-            </button>
-          </div>
-
-          {snap.arbiter.mode === "exclusive" ? (
-            <div className="row" style={{ flexWrap: "wrap" }}>
-              <select
-                aria-label="独占抢占策略"
-                className="field"
-                value={policyValue}
-                onChange={(e) => handlePolicySelect(e.target.value)}
-              >
-                <option value="last_active_wins">后发声抢占 + 防抖（默认）</option>
-                <option value="first_hold">先占先得（类 Sony/Bose）</option>
-                <option value="primary_pc">电脑主设备优先</option>
-                <option value="primary_remote" disabled={!activePeer}>
-                  手机主设备优先
-                </option>
-              </select>
-
-              <div className="row muted" style={{ whiteSpace: "nowrap", gap: 4 }}>
-                <span>防抖</span>
-                <NumericBadge
-                  ariaLabel="防抖时间毫秒"
-                  value={snap.arbiter.debounce_ms}
-                  min={0}
-                  max={2000}
-                  step={50}
-                  decimals={0}
-                  suffix=" ms"
-                  onCommit={(ms) =>
-                    updateArbiterLive((a) => ({ ...a, debounce_ms: Math.round(ms) }), true)
-                  }
-                />
+      {/* PROGRESSIVE DISCLOSURE:
+          - Unconnected Standby (0 peers): clean Connect panel + Local Output Strip (zero multi-device clutter!)
+          - Connected (2..6 devices) or Hub Offline: full Multi-Device Room Deck smoothly revealed */}
+      {!showRoomDeck ? (
+        <section className="standby-stack">
+          <div className="card connect-empty">
+            <div className="connect-copy">
+              <h2>尚未连接其他设备</h2>
+              <p>
+                支持任意 Windows 电脑、安卓手机与平板自由互连（最多 {snap.max_room_members}{" "}
+                台同房）。连入后将自动展开双模抢占、耳机中枢切换与多通道实时混音控制。
+              </p>
+              <div className="connect-actions">
+                <button
+                  type="button"
+                  className="btn primary"
+                  onClick={() => openPairing("show")}
+                >
+                  <span className="btn-inline">
+                    <QrIcon size={13} />
+                    展示配对码（扫码 / 链接）
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => openPairing("join")}
+                >
+                  <span className="btn-inline">
+                    <LinkIcon size={13} />
+                    加入其他设备 / USB
+                  </span>
+                </button>
               </div>
+            </div>
 
-              <label className="row muted" style={{ cursor: "pointer" }}>
+            <div className="nearby-box">
+              <div className="nearby-label">
+                <span>局域网附近设备</span>
+                <span className="tabular">{snap.discovered_peers.length} 台</span>
+              </div>
+              {snap.discovered_peers.length === 0 ? (
+                <div className="muted" style={{ fontSize: 12, padding: "4px 0" }}>
+                  正在自动发现同一局域网下的 DualWave 设备…
+                </div>
+              ) : (
+                <div className="nearby-list">
+                  {snap.discovered_peers.slice(0, 4).map((p) => (
+                    <div key={p.device_id} className="nearby-row">
+                      <div className="nearby-name">
+                        <PlatformIcon platform={p.platform} size={14} />
+                        <span className="truncate">{p.device_name}</span>
+                        <span className="nearby-meta tabular">{p.ip}</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ padding: "3px 9px" }}
+                        onClick={() => openPairing("join")}
+                      >
+                        连接
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Standalone Local Output + Virtual Speaker Bar */}
+          <div className="card local-output-card">
+            <div className="row-between" style={{ flexWrap: "wrap", gap: 8 }}>
+              <div className="row" style={{ flex: 1, minWidth: 220 }}>
+                <HeadphonesIcon size={14} />
+                <select
+                  aria-label="本机目标输出耳机"
+                  className="field"
+                  value={currentRealId}
+                  onChange={async (e) => setSnap(await api.setTargetRealDevice(e.target.value))}
+                >
+                  {realDevices.length === 0 && <option value="">未检测到物理输出设备</option>}
+                  {realDevices.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.friendly_name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn"
+                  title="将当前调音预设绑定到此耳机，下次插入自动恢复"
+                  disabled={!currentRealId}
+                  onClick={async () => {
+                    setSnap(await api.bindPresetToCurrentHeadphone(snap.selected_preset));
+                    showToast(`已为当前耳机绑定预设「${snap.selected_preset}」`);
+                  }}
+                >
+                  {boundPreset === snap.selected_preset ? "已绑耳机" : "绑到耳机"}
+                </button>
+              </div>
+              <label
+                className="row muted"
+                style={{ cursor: "pointer", fontSize: 12 }}
+                title="打开软件自动将 Windows 默认输出锁定到虚拟扬声器，退出自动恢复"
+              >
                 <input
                   type="checkbox"
-                  checked={snap.arbiter.auto_pause_displaced}
-                  onChange={(e) =>
-                    updateArbiterLive(
-                      (a) => ({ ...a, auto_pause_displaced: e.target.checked }),
-                      true
-                    )
-                  }
+                  checked={snap.prefer_virtual}
+                  onChange={async (e) => setSnap(await api.setPreferVirtual(e.target.checked))}
                 />
-                切走时自动暂停原设备
+                自动锁定虚拟扬声器
               </label>
             </div>
-          ) : (
-            <div className="row-between" style={{ flexWrap: "wrap", gap: 6 }}>
-              <label className="row muted" style={{ cursor: "pointer" }}>
-                <input
-                  type="checkbox"
-                  checked={snap.arbiter.ducking.enabled}
-                  onChange={(e) =>
-                    updateArbiterLive(
-                      (a) => ({
-                        ...a,
-                        ducking: {
-                          ...a.ducking,
-                          enabled: e.target.checked,
-                          trigger_device_id: activePeer?.peer_device_id ?? null,
-                        },
-                      }),
-                      true
-                    )
-                  }
-                />
-                手机发声时自动闪避压低 PC 音量
-              </label>
-              <div className="row" style={{ gap: 6 }}>
-                <div style={{ width: 76 }}>
-                  <PrecisionSlider
-                    ariaLabel="自动闪避目标音量比例"
-                    min={10}
-                    max={80}
-                    step={1}
-                    defaultValue={30}
-                    value={Math.round(snap.arbiter.ducking.duck_gain * 100)}
-                    onChange={(pct) =>
+            {renderVirtualSpeakerBar()}
+          </div>
+        </section>
+      ) : (
+        <section className="dual-deck reveal-anim">
+          {/* Card 1: Dual Mode & Dynamic Multi-Device Hub Selector */}
+          <div className={`card${modeSyncFlash ? " sync-flash" : ""}`}>
+            <div className="card-header">
+              <div className="card-title-group">
+                <span className="card-title">双模切换与耳机中枢</span>
+                <span
+                  className="sync-pill synced"
+                  title="房间全员双向实时同步，当前中枢为唯一权威基准"
+                >
+                  <span className="sync-dot" />
+                  已同步 · {memberCount} 台
+                </span>
+              </div>
+              <select
+                aria-label="延迟档位"
+                className="field tier-select"
+                value={snap.audio_status.latency_tier}
+                onChange={async (e) =>
+                  setSnap(await api.setLatencyTier(e.target.value as LatencyTier))
+                }
+              >
+                <option value="esports_low_latency">电竞 5ms · 16-bit 无损</option>
+                <option value="balanced">均衡 5ms · 无损抗抖动</option>
+                <option value="hi_fi">母带 4ms · 24-bit 无损</option>
+              </select>
+            </div>
+
+            <div className="segmented" role="group" aria-label="双模模式">
+              <button
+                type="button"
+                className={snap.arbiter.mode === "exclusive" ? "selected dsp-accent" : ""}
+                onClick={async () => setSnap(await api.setMode("exclusive"))}
+              >
+                模式一：谁发声切谁（独占）
+              </button>
+              <button
+                type="button"
+                className={snap.arbiter.mode === "simultaneous_mix" ? "selected dsp-accent" : ""}
+                onClick={async () => setSnap(await api.setMode("simultaneous_mix"))}
+              >
+                模式二：多设备同时发声
+              </button>
+            </div>
+
+            {/* Dynamic Hub Selector (2-col compact for 2 devices, adaptive pill grid for 3..6) */}
+            <div className="hub-block">
+              <div className="hub-label">
+                <span className="row" style={{ gap: 5 }}>
+                  <HeadphonesIcon size={12} />
+                  耳机所在设备（点选自动无感切换中枢）
+                </span>
+                <span className="tabular">{memberCount} 台在线</span>
+              </div>
+              <div
+                className={`hub-bar ${memberCount <= 2 ? "two" : "multi"}`}
+                role="group"
+                aria-label="选择耳机所在中枢设备"
+              >
+                {snap.room_members.map((m) => {
+                  const selected = m.device_id === snap.hub_device_id;
+                  const isMe = m.device_id === snap.local_device_id;
+                  return (
+                    <button
+                      key={m.device_id}
+                      type="button"
+                      className={`hub-opt${selected ? " selected" : ""}${
+                        !m.online ? " offline" : ""
+                      }`}
+                      disabled={!m.online || snap.hub_offline}
+                      title={
+                        selected
+                          ? `当前耳机中枢：${m.device_name}`
+                          : `切换耳机中枢到 ${m.device_name}（其余设备自动无缝迁移）`
+                      }
+                      onClick={async () => {
+                        if (!selected) {
+                          setSnap(await api.setHubDevice(m.device_id));
+                        }
+                      }}
+                    >
+                      <PlatformIcon platform={m.platform} size={13} />
+                      <span className="hub-opt-text">
+                        {m.device_name}
+                        {isMe ? " (本机)" : ""}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Mode-Specific Arbitration / Auto-Ducking Rules */}
+            {snap.arbiter.mode === "exclusive" ? (
+              <div className="rule-row">
+                <select
+                  aria-label="独占抢占策略"
+                  className="field"
+                  value={policyValue}
+                  onChange={(e) => handlePolicySelect(e.target.value)}
+                >
+                  <option value="last_active_wins">后发声抢占 + 防抖（默认）</option>
+                  <option value="first_hold">先占先得（类 Sony/Bose）</option>
+                  {snap.room_members.map((m) => (
+                    <option key={m.device_id} value={`priority:${m.device_id}`}>
+                      优先：{m.device_name}
+                      {m.device_id === snap.local_device_id ? " (本机)" : ""}
+                    </option>
+                  ))}
+                </select>
+
+                <div className="row muted" style={{ whiteSpace: "nowrap", gap: 4 }}>
+                  <span>防抖</span>
+                  <NumericBadge
+                    ariaLabel="防抖时间毫秒"
+                    value={snap.arbiter.debounce_ms}
+                    min={0}
+                    max={2000}
+                    step={50}
+                    decimals={0}
+                    suffix=" ms"
+                    onCommit={(ms) =>
+                      updateArbiterLive((a) => ({ ...a, debounce_ms: Math.round(ms) }), true)
+                    }
+                  />
+                </div>
+
+                <label className="row muted" style={{ cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={snap.arbiter.auto_pause_displaced}
+                    onChange={(e) =>
+                      updateArbiterLive(
+                        (a) => ({ ...a, auto_pause_displaced: e.target.checked }),
+                        true
+                      )
+                    }
+                  />
+                  切走自动暂停
+                </label>
+              </div>
+            ) : (
+              <div className="rule-row">
+                <label className="row muted" style={{ cursor: "pointer", whiteSpace: "nowrap" }}>
+                  <input
+                    type="checkbox"
+                    checked={snap.arbiter.ducking.enabled}
+                    onChange={(e) =>
                       updateArbiterLive(
                         (a) => ({
                           ...a,
-                          ducking: { ...a.ducking, duck_gain: pct / 100 },
+                          ducking: { ...a.ducking, enabled: e.target.checked },
                         }),
-                        false
+                        true
                       )
                     }
+                  />
+                  自动闪避
+                </label>
+
+                <select
+                  aria-label="自动闪避触发设备"
+                  className="field"
+                  style={{ minWidth: 160 }}
+                  disabled={!snap.arbiter.ducking.enabled}
+                  value={duckTriggerValue}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const triggerId =
+                      val === "any_remote" ? null : Number(val.slice("dev:".length));
+                    updateArbiterLive(
+                      (a) => ({
+                        ...a,
+                        ducking: { ...a.ducking, trigger_device_id: triggerId },
+                      }),
+                      true
+                    );
+                  }}
+                >
+                  <option value="any_remote">任意远端发声 → 压低当前中枢</option>
+                  {snap.room_members.map((m) => (
+                    <option key={m.device_id} value={`dev:${m.device_id}`}>
+                      仅 {m.device_name} 发声 → 压低其余全部
+                    </option>
+                  ))}
+                </select>
+
+                <div className="row" style={{ gap: 6 }}>
+                  <div style={{ width: 68 }}>
+                    <PrecisionSlider
+                      ariaLabel="自动闪避目标音量比例"
+                      min={10}
+                      max={80}
+                      step={1}
+                      defaultValue={30}
+                      value={Math.round(snap.arbiter.ducking.duck_gain * 100)}
+                      onChange={(pct) =>
+                        updateArbiterLive(
+                          (a) => ({
+                            ...a,
+                            ducking: { ...a.ducking, duck_gain: pct / 100 },
+                          }),
+                          false
+                        )
+                      }
+                      onCommit={(pct) =>
+                        updateArbiterLive(
+                          (a) => ({
+                            ...a,
+                            ducking: { ...a.ducking, duck_gain: pct / 100 },
+                          }),
+                          true
+                        )
+                      }
+                    />
+                  </div>
+                  <NumericBadge
+                    ariaLabel="闪避比例百分比"
+                    value={Math.round(snap.arbiter.ducking.duck_gain * 100)}
+                    min={10}
+                    max={80}
+                    step={1}
+                    decimals={0}
+                    suffix="%"
                     onCommit={(pct) =>
                       updateArbiterLive(
                         (a) => ({
@@ -787,250 +1111,201 @@ export function App() {
                     }
                   />
                 </div>
-                <span className="muted" style={{ fontSize: 11 }}>
-                  闪避至
-                </span>
-                <NumericBadge
-                  ariaLabel="闪避比例百分比"
-                  value={Math.round(snap.arbiter.ducking.duck_gain * 100)}
-                  min={10}
-                  max={80}
-                  step={1}
-                  decimals={0}
-                  suffix="%"
-                  onCommit={(pct) =>
-                    updateArbiterLive(
-                      (a) => ({
-                        ...a,
-                        ducking: { ...a.ducking, duck_gain: pct / 100 },
-                      }),
-                      true
-                    )
-                  }
-                />
               </div>
-            </div>
-          )}
-        </div>
-
-        {/* Card 2: Channel Mixers & Real Headphone Output */}
-        <div className={`card${volSyncFlash ? " sync-flash" : ""}`}>
-          <div className="card-header">
-            <div className="card-title-group">
-              <span className="card-title">双通道音量与目标耳机</span>
-              <span
-                className={`sync-pill${activePeer ? " synced" : ""}`}
-                title={
-                  activePeer
-                    ? "双通道音量与静音状态已与手机端实时双向同步"
-                    : "未连接手机，当前音量仅保存在本机"
-                }
-              >
-                <span className="sync-dot" />
-                {activePeer ? "已同步" : "本地"}
-              </span>
-            </div>
-            <label
-              className="row muted"
-              style={{ cursor: "pointer", fontSize: 11.5 }}
-              title="打开软件自动将 Windows 默认输出锁定到虚拟扬声器，退出软件自动恢复"
-            >
-              <input
-                type="checkbox"
-                checked={snap.prefer_virtual}
-                onChange={async (e) => setSnap(await api.setPreferVirtual(e.target.checked))}
-              />
-              自动锁定虚拟扬声器
-            </label>
-          </div>
-
-          <div
-            className={`channel-strip ${
-              snap.arbiter.mode === "exclusive" && activeDev === snap.local_device_id
-                ? "active-src"
-                : ""
-            }`}
-          >
-            <div className="channel-label" title={snap.local_device_name}>
-              <span ref={pcDotRef} className={`dot ${localRms > -48 ? "live" : ""}`} />
-              PC 本机
-            </div>
-            <div>
-              <PrecisionSlider
-                ariaLabel="PC 音量"
-                min={0}
-                max={150}
-                step={1}
-                defaultValue={100}
-                value={Math.round(snap.pc_volume * 100)}
-                onChange={(pct) => updateVolumeLive(true, pct / 100, snap.pc_muted, false)}
-                onCommit={(pct) => updateVolumeLive(true, pct / 100, snap.pc_muted, true)}
-              />
-              <div className="meter-bar">
-                <div
-                  ref={pcMeterRef}
-                  className="meter-fill"
-                  style={{ transform: `scaleX(${dbToMeterScale(localRms)})` }}
-                />
-              </div>
-            </div>
-            <NumericBadge
-              ariaLabel="PC 音量百分比"
-              value={Math.round(snap.pc_volume * 100)}
-              min={0}
-              max={150}
-              step={1}
-              decimals={0}
-              suffix="%"
-              onCommit={(pct) => updateVolumeLive(true, pct / 100, snap.pc_muted, true)}
-            />
-            <div className="row" style={{ gap: 4 }}>
-              <button
-                type="button"
-                className={`btn ${snap.pc_muted ? "active" : ""}`}
-                onClick={() => updateVolumeLive(true, snap.pc_volume, !snap.pc_muted, true)}
-              >
-                {snap.pc_muted ? "已静" : "静音"}
-              </button>
-              {snap.arbiter.mode === "exclusive" && (
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={async () => setSnap(await api.forceActiveDevice(true))}
-                >
-                  切到此
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div
-            className={`channel-strip ${
-              snap.arbiter.mode === "exclusive" &&
-              activePeer &&
-              activeDev === activePeer.peer_device_id
-                ? "active-src"
-                : ""
-            }`}
-          >
-            <div className="channel-label" title={activePeer?.peer_name ?? "安卓设备"}>
-              <span ref={remoteDotRef} className={`dot ${remoteRms > -48 ? "live" : ""}`} />
-              {activePeer ? activePeer.peer_name : "安卓端"}
-            </div>
-            <div>
-              <PrecisionSlider
-                ariaLabel="安卓音量"
-                min={0}
-                max={150}
-                step={1}
-                defaultValue={100}
-                value={Math.round(snap.remote_volume * 100)}
-                onChange={(pct) => updateVolumeLive(false, pct / 100, snap.remote_muted, false)}
-                onCommit={(pct) => updateVolumeLive(false, pct / 100, snap.remote_muted, true)}
-              />
-              <div className="meter-bar">
-                <div
-                  ref={remoteMeterRef}
-                  className="meter-fill"
-                  style={{ transform: `scaleX(${dbToMeterScale(remoteRms)})` }}
-                />
-              </div>
-            </div>
-            <NumericBadge
-              ariaLabel="安卓音量百分比"
-              value={Math.round(snap.remote_volume * 100)}
-              min={0}
-              max={150}
-              step={1}
-              decimals={0}
-              suffix="%"
-              onCommit={(pct) => updateVolumeLive(false, pct / 100, snap.remote_muted, true)}
-            />
-            <div className="row" style={{ gap: 4 }}>
-              <button
-                type="button"
-                className={`btn ${snap.remote_muted ? "active" : ""}`}
-                onClick={() => updateVolumeLive(false, snap.remote_volume, !snap.remote_muted, true)}
-              >
-                {snap.remote_muted ? "已静" : "静音"}
-              </button>
-              {snap.arbiter.mode === "exclusive" && (
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={!activePeer}
-                  onClick={async () => setSnap(await api.forceActiveDevice(false))}
-                >
-                  切到此
-                </button>
-              )}
-            </div>
-          </div>
-
-          {snap.audio_status.role === "hub" ? (
-            <div className="row">
-              <select
-                aria-label="目标输出耳机"
-                className="field"
-                value={currentRealId}
-                onChange={async (e) => setSnap(await api.setTargetRealDevice(e.target.value))}
-              >
-                {realDevices.length === 0 && <option value="">未检测到物理输出设备</option>}
-                {realDevices.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    🎧 {d.friendly_name}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="btn"
-                title="将当前预设绑定到这副耳机，下次插入自动恢复"
-                disabled={!currentRealId}
-                onClick={async () => {
-                  setSnap(await api.bindPresetToCurrentHeadphone(snap.selected_preset));
-                  showToast(`已为当前耳机绑定预设「${snap.selected_preset}」`);
-                }}
-              >
-                {boundPreset === snap.selected_preset ? "已绑耳机" : "绑到耳机"}
-              </button>
-            </div>
-          ) : null}
-
-          <div className={`vs-status-bar ${virtualLocked ? "ok" : "warn"}`}>
-            <span className="vs-status-text">
-              {virtualLocked ? (
-                snap.audio_status.role === "source" ? (
-                  <>
-                    <strong>🔇 电脑外放已静音</strong> · 已锁定 {shortVirtualName} 专供发往手机
-                  </>
-                ) : (
-                  <>
-                    <strong>🔒 已锁定 {shortVirtualName}</strong> · 全局调度与 1:1 DSP 已接管
-                  </>
-                )
-              ) : snap.prefer_virtual ? (
-                <>⚠ 尚未新增内置虚拟扬声器，传手机时电脑扬声器也会同时出声</>
-              ) : (
-                <>⚠ 已关闭虚拟扬声器锁定，传手机时电脑扬声器会同时发声</>
-              )}
-            </span>
-            {!hasBuiltInVirtual ? (
-              <button
-                type="button"
-                className="btn primary"
-                style={{ padding: "4px 9px", fontSize: 11.5 }}
-                disabled={installingVirtual}
-                onClick={handleInstallVirtualSpeaker}
-              >
-                {installingVirtual ? "新增中…" : "自动新增虚拟扬声器"}
-              </button>
-            ) : (
-              <span className="vs-whql-tag">内置 WHQL</span>
             )}
           </div>
-        </div>
-      </section>
+
+          {/* Card 2: Dynamic N-Channel Flat Hairline Mixer & Headphone Output */}
+          <div className={`card${volSyncFlash ? " sync-flash" : ""}`}>
+            <div className="card-header">
+              <div className="card-title-group">
+                <span className="card-title">
+                  房间通道（{memberCount} / {snap.max_room_members}）
+                </span>
+                <span className="sync-pill synced">
+                  <span className="sync-dot" />
+                  已同步
+                </span>
+              </div>
+              <label
+                className="row muted"
+                style={{ cursor: "pointer", fontSize: 12 }}
+                title="打开软件自动将 Windows 默认输出锁定到虚拟扬声器，退出自动恢复"
+              >
+                <input
+                  type="checkbox"
+                  checked={snap.prefer_virtual}
+                  onChange={async (e) => setSnap(await api.setPreferVirtual(e.target.checked))}
+                />
+                自动锁定虚拟扬声器
+              </label>
+            </div>
+
+            {/* Flat hairline rows (zero nested cards!) */}
+            <div className="channel-rows">
+              {snap.room_members.map((m) => {
+                const isMe = m.device_id === snap.local_device_id;
+                const isHub = m.device_id === snap.hub_device_id;
+                const isActiveExcl =
+                  snap.arbiter.mode === "exclusive" && activeDev === m.device_id;
+                const liveDb = rmsMap[String(m.device_id)] ?? -100;
+
+                return (
+                  <div
+                    key={m.device_id}
+                    className={`ch-row${isActiveExcl ? " active-row" : ""}`}
+                  >
+                    <div className="ch-top">
+                      <div className="ch-id">
+                        <span
+                          ref={(el) => {
+                            memberDotRefs.current[m.device_id] = el;
+                          }}
+                          className={`dot ${liveDb > -48 ? "live" : ""}`}
+                        />
+                        <PlatformIcon platform={m.platform} size={13} />
+                        <span className="ch-name" title={m.device_name}>
+                          {m.device_name}
+                        </span>
+                        {isMe && <span className="tag-sm">本机</span>}
+                        {isHub && <span className="tag-sm hub">中枢</span>}
+                        {!isMe && (
+                          <span className="tag-sm">
+                            {m.transport === "usb_wired" ? (
+                              <span className="btn-inline">
+                                <UsbIcon size={10} /> USB
+                              </span>
+                            ) : (
+                              "Wi-Fi"
+                            )}
+                          </span>
+                        )}
+                        {isActiveExcl && <span className="tag-sm live">发声中</span>}
+                      </div>
+
+                      <div className="ch-ctl">
+                        <button
+                          type="button"
+                          className="icon-xs-btn"
+                          title="重命名设备"
+                          onClick={() => handleRenameMember(m.device_id, m.device_name)}
+                        >
+                          <EditIcon size={11} />
+                        </button>
+                        {snap.arbiter.mode === "exclusive" && (
+                          <button
+                            type="button"
+                            className={`icon-xs-btn${isActiveExcl ? " on" : ""}`}
+                            onClick={async () =>
+                              setSnap(await api.forceActiveMember(m.device_id))
+                            }
+                          >
+                            切到此
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className={`icon-xs-btn${m.muted ? " muted" : ""}`}
+                          onClick={() =>
+                            updateMemberVolumeLive(m.device_id, m.volume, !m.muted, true)
+                          }
+                        >
+                          {m.muted ? "已静" : "静音"}
+                        </button>
+                        {!isMe && (
+                          <button
+                            type="button"
+                            className="icon-xs-btn"
+                            title={`断开 ${m.device_name}`}
+                            onClick={async () =>
+                              setSnap(await api.disconnectMember(m.device_id))
+                            }
+                          >
+                            <CloseIcon size={11} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="ch-slider">
+                      <div>
+                        <PrecisionSlider
+                          ariaLabel={`${m.device_name} 音量`}
+                          min={0}
+                          max={150}
+                          step={1}
+                          defaultValue={100}
+                          value={Math.round(m.volume * 100)}
+                          onChange={(pct) =>
+                            updateMemberVolumeLive(m.device_id, pct / 100, m.muted, false)
+                          }
+                          onCommit={(pct) =>
+                            updateMemberVolumeLive(m.device_id, pct / 100, m.muted, true)
+                          }
+                        />
+                        <div className="meter-bar">
+                          <div
+                            ref={(el) => {
+                              memberMeterRefs.current[m.device_id] = el;
+                            }}
+                            className="meter-fill"
+                            style={{ transform: `scaleX(${dbToMeterScale(liveDb)})` }}
+                          />
+                        </div>
+                      </div>
+                      <NumericBadge
+                        ariaLabel={`${m.device_name} 音量百分比`}
+                        value={Math.round(m.volume * 100)}
+                        min={0}
+                        max={150}
+                        step={1}
+                        decimals={0}
+                        suffix="%"
+                        onCommit={(pct) =>
+                          updateMemberVolumeLive(m.device_id, pct / 100, m.muted, true)
+                        }
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {isLocalHub && (
+              <div className="row">
+                <HeadphonesIcon size={14} />
+                <select
+                  aria-label="目标输出耳机"
+                  className="field"
+                  value={currentRealId}
+                  onChange={async (e) => setSnap(await api.setTargetRealDevice(e.target.value))}
+                >
+                  {realDevices.length === 0 && <option value="">未检测到物理输出设备</option>}
+                  {realDevices.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.friendly_name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn"
+                  title="将当前预设绑定到这副耳机，下次插入自动恢复"
+                  disabled={!currentRealId}
+                  onClick={async () => {
+                    setSnap(await api.bindPresetToCurrentHeadphone(snap.selected_preset));
+                    showToast(`已为当前耳机绑定预设「${snap.selected_preset}」`);
+                  }}
+                >
+                  {boundPreset === snap.selected_preset ? "已绑耳机" : "绑到耳机"}
+                </button>
+              </div>
+            )}
+
+            {renderVirtualSpeakerBar()}
+          </div>
+        </section>
+      )}
 
       {/* Pro Studio Stage: 1:1 FxSound DSP + Spectrum + Multi-Band Parametric EQ */}
       {!liteView && (
@@ -1046,7 +1321,10 @@ export function App() {
                 className="btn card-header-btn"
                 onClick={() => setFlipEqControls((v) => !v)}
               >
-                ⇄ {flipEqControls ? "切回音效" : "EQ 控制"}
+                <span className="btn-inline">
+                  <SwapIcon size={12} />
+                  {flipEqControls ? "切回音效" : "EQ 控制"}
+                </span>
               </button>
             </div>
 
@@ -1216,7 +1494,9 @@ export function App() {
                   <input
                     type="checkbox"
                     checked={snap.dsp.true_bypass_when_off}
-                    onChange={(e) => updateDspLive({ true_bypass_when_off: e.target.checked }, true)}
+                    onChange={(e) =>
+                      updateDspLive({ true_bypass_when_off: e.target.checked }, true)
+                    }
                   />
                   关闭电源时 0 延迟纯真 Bypass
                 </label>
@@ -1322,6 +1602,7 @@ export function App() {
 
       <PairingDialog
         open={pairOpen}
+        initialTab={pairTab}
         snapshot={snap}
         onClose={() => setPairOpen(false)}
         onRotatePin={async () => setSnap(await api.rotatePairingPin())}
@@ -1329,13 +1610,24 @@ export function App() {
           setSnap(await api.pairWithPeer(ip, port, pk, pin));
           showToast("局域网加密配对成功！");
         }}
+        onPairUri={async (uri) => {
+          setSnap(await api.pairWithUri(uri));
+          showToast("配对链接验证成功，已加入房间！");
+        }}
         onConnectUsb={async (serial) => {
           setSnap(await api.connectUsbTunnel(serial));
           showToast(`已建立 USB 有线隧道 (${serial})`);
         }}
-        onDisconnect={async () => {
-          setSnap(await api.disconnectPeer());
-          showToast("已断开设备连接");
+        onDisconnectMember={async (deviceId) => {
+          setSnap(await api.disconnectMember(deviceId));
+        }}
+        onDisconnectAll={async () => {
+          setSnap(await api.disconnectAll());
+          showToast("已断开所有设备");
+        }}
+        onRenameLocal={async (name) => {
+          setSnap(await api.renameDevice(snap.local_device_id, name));
+          showToast(`本机名称已更新为「${name}」`);
         }}
       />
 

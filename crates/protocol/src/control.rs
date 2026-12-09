@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 pub enum DevicePlatform {
     Windows,
     Android,
+    AndroidTablet,
     HarmonyOs,
     MacOs,
     Linux,
@@ -105,6 +106,40 @@ pub struct DiscoveryBeacon {
     pub protocol_version: u8,
 }
 
+/// Full room participant metadata synchronized across all members in a v2 star room.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RoomMemberState {
+    pub device_id: u32,
+    pub device_name: String,
+    pub platform: DevicePlatform,
+    pub role: DeviceRole,
+    pub transport: TransportKind,
+    #[serde(default)]
+    pub lan_ip: String,
+    #[serde(default)]
+    pub ctrl_port: u16,
+    #[serde(default)]
+    pub pubkey_hex: String,
+    #[serde(default = "default_unit_gain")]
+    pub volume: f32,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default = "default_true")]
+    pub online: bool,
+}
+
+/// Returned in `PairResponse` when a newcomer connects to a non-Hub room member so it can
+/// transparently reconnect straight to the active Hub without rescanning a different QR code.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RedirectTarget {
+    pub hub_device_id: u32,
+    pub hub_name: String,
+    pub hub_ip: String,
+    pub hub_ctrl_port: u16,
+    pub hub_pubkey_hex: String,
+    pub handoff_pin: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ControlMessage {
@@ -124,6 +159,12 @@ pub enum ControlMessage {
         identity_ed25519_hex: String,
         pin_proof_hex: String,
         audio_port: u16,
+        #[serde(default)]
+        protocol_version: u8,
+        #[serde(default)]
+        lan_ip: String,
+        #[serde(default)]
+        ctrl_port: u16,
     },
     PairResponse {
         accepted: bool,
@@ -134,6 +175,16 @@ pub enum ControlMessage {
         session_salt_hex: String,
         audio_port: u16,
         reason: Option<String>,
+        #[serde(default)]
+        protocol_version: u8,
+        #[serde(default)]
+        platform: Option<DevicePlatform>,
+        #[serde(default)]
+        lan_ip: String,
+        #[serde(default)]
+        ctrl_port: u16,
+        #[serde(default)]
+        redirect: Option<RedirectTarget>,
     },
     AuthResume {
         device_id: u32,
@@ -141,6 +192,16 @@ pub enum ControlMessage {
         timestamp_ms: u64,
         signature_hex: String,
         audio_port: u16,
+        #[serde(default)]
+        protocol_version: u8,
+        #[serde(default)]
+        device_name: String,
+        #[serde(default)]
+        platform: Option<DevicePlatform>,
+        #[serde(default)]
+        lan_ip: String,
+        #[serde(default)]
+        ctrl_port: u16,
     },
     RoleNegotiate {
         proposed_hub_id: u32,
@@ -189,6 +250,44 @@ pub enum ControlMessage {
         #[serde(default)]
         remote_muted: bool,
     },
+    /// Authoritative full room state snapshot broadcast by the active Hub in DualWave v2.
+    RoomStateSync {
+        revision: u64,
+        hub_device_id: u32,
+        mode: DualMode,
+        arbitration: ArbitrationPolicy,
+        debounce_ms: u32,
+        release_ms: u32,
+        auto_pause_displaced: bool,
+        ducking: DuckingConfig,
+        latency_tier: LatencyTier,
+        members: Vec<RoomMemberState>,
+        /// Live room join PIN of the active Hub so any Source can issue `PairRedirect`.
+        #[serde(default)]
+        hub_handoff_pin: String,
+    },
+    /// Issued by the current Hub when transferring headset Hub duty to `new_hub_id`.
+    /// All remaining Sources automatically reconnect to `new_hub_ip:new_hub_ctrl_port` using
+    /// `handoff_pin` without re-scanning QR codes.
+    HubHandoff {
+        revision: u64,
+        new_hub_id: u32,
+        new_hub_name: String,
+        new_hub_ip: String,
+        new_hub_ctrl_port: u16,
+        new_hub_pubkey_hex: String,
+        handoff_pin: String,
+        members: Vec<RoomMemberState>,
+    },
+    /// Broadcast / sent to Hub when a member updates its custom display name.
+    MemberRename {
+        device_id: u32,
+        device_name: String,
+    },
+    /// Sent cleanly when a member voluntarily leaves the room.
+    MemberLeave {
+        device_id: u32,
+    },
     Telemetry {
         device_id: u32,
         active_source_id: Option<u32>,
@@ -206,6 +305,10 @@ pub enum ControlMessage {
 
 fn default_unit_gain() -> f32 {
     1.0
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// Encodes a control message with a 4-byte big-endian length prefix for TCP framing.

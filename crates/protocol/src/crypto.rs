@@ -126,7 +126,17 @@ pub fn compute_pin_proof(pin: &str, client_ephemeral: &[u8; 32], host_pubkey: &[
     hex::encode(hasher.finalize())
 }
 
-/// Builds a QR pairing URI consumable by the Android scanner.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ParsedPairingUri {
+    pub ip: String,
+    pub port: u16,
+    pub pin: String,
+    pub pubkey_hex: String,
+    pub device_name: String,
+    pub protocol_version: u8,
+}
+
+/// Builds a QR / copyable pairing URI consumable by both Desktop and Android clients.
 pub fn build_qr_pairing_uri(
     host_ip: &str,
     ctrl_port: u16,
@@ -134,13 +144,57 @@ pub fn build_qr_pairing_uri(
     identity: &DeviceIdentity,
 ) -> String {
     format!(
-        "dualwave://pair?ip={}&port={}&pin={}&pk={}&name={}",
+        "dualwave://pair?v={}&ip={}&port={}&pin={}&pk={}&name={}",
+        crate::frame::PROTOCOL_VERSION,
         host_ip,
         ctrl_port,
         pin,
         identity.public_key_hex(),
         identity.device_name.replace(' ', "%20")
     )
+}
+
+/// Parses a `dualwave://pair?...` URI (v1 or v2) for QR scanning or copy/paste desktop pairing.
+pub fn parse_qr_pairing_uri(uri: &str) -> Option<ParsedPairingUri> {
+    let trimmed = uri.trim();
+    if !trimmed.starts_with("dualwave://pair?") {
+        return None;
+    }
+    let query = trimmed.split_once('?')?.1;
+    let mut ip = None;
+    let mut port = None;
+    let mut pin = None;
+    let mut pk = None;
+    let mut name = String::from("DualWave Device");
+    let mut proto_ver = 1u8;
+
+    for pair in query.split('&') {
+        let Some((k, v)) = pair.split_once('=') else {
+            continue;
+        };
+        match k {
+            "ip" if !v.is_empty() => ip = Some(v.to_string()),
+            "port" => port = v.parse::<u16>().ok(),
+            "pin" if v.len() == 6 => pin = Some(v.to_string()),
+            "pk" if v.len() >= 64 => pk = Some(v.to_string()),
+            "name" if !v.is_empty() => name = v.replace("%20", " "),
+            "v" => {
+                if let Ok(parsed) = v.parse::<u8>() {
+                    proto_ver = parsed;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    Some(ParsedPairingUri {
+        ip: ip?,
+        port: port?,
+        pin: pin?,
+        pubkey_hex: pk?,
+        device_name: name,
+        protocol_version: proto_ver,
+    })
 }
 
 pub struct EphemeralKeyPair {

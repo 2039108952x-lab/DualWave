@@ -70,7 +70,7 @@ impl AudioMixer {
             local_gain_current: 1.0,
             local_last_rms_db: -100.0,
             latency_tier: LatencyTier::Balanced,
-            arbiter: DualModeArbiter::new(config),
+            arbiter: DualModeArbiter::new_with_local(local_device_id, config),
             remotes: HashMap::new(),
             dsp: FxDspPipeline::new(sample_rate, 2),
             now_ms: 0,
@@ -120,6 +120,20 @@ impl AudioMixer {
 
     pub fn local_rms_db(&self) -> f32 {
         self.local_last_rms_db
+    }
+
+    pub fn remove_remote(&mut self, device_id: u32) {
+        self.remotes.remove(&device_id);
+        self.arbiter.remove_track(device_id);
+    }
+
+    pub fn all_rms_db(&self) -> HashMap<u32, f32> {
+        let mut out = HashMap::with_capacity(self.remotes.len() + 1);
+        out.insert(self.local_device_id, self.local_last_rms_db);
+        for (&id, ch) in &self.remotes {
+            out.insert(id, ch.last_rms_db);
+        }
+        out
     }
 
     pub fn remote_rms_db(&self, device_id: u32) -> Option<f32> {

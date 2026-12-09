@@ -178,6 +178,17 @@ impl WinAudioEngine {
             .set_channel_volume(device_id, gain, muted);
     }
 
+    pub fn remove_remote_device(&self, device_id: u32) {
+        self.shared.mixer.lock().remove_remote(device_id);
+    }
+
+    pub fn all_rms_db(&self) -> std::collections::HashMap<u32, f32> {
+        let mut map = self.shared.mixer.lock().all_rms_db();
+        let local_rms = self.shared.status.read().local_rms_db;
+        map.insert(self.local_device_id, local_rms);
+        map
+    }
+
     pub fn force_active_device(&self, device_id: u32) {
         let events = self.shared.mixer.lock().force_active_device(device_id);
         self.dispatch_arbiter_events(&events);

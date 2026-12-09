@@ -7,15 +7,17 @@ pub mod frame;
 
 pub use control::{
     decode_control_body, encode_control_frame, ArbitrationPolicy, ControlMessage, DevicePlatform,
-    DeviceRole, DiscoveryBeacon, DualMode, DuckingConfig, LatencyTier, MediaAction, TransportKind,
+    DeviceRole, DiscoveryBeacon, DualMode, DuckingConfig, LatencyTier, MediaAction,
+    RedirectTarget, RoomMemberState, TransportKind,
 };
 pub use crypto::{
-    build_qr_pairing_uri, compute_pin_proof, generate_pairing_pin, verify_peer_signature,
-    CryptoError, DeviceIdentity, EphemeralKeyPair, SessionCipher, StoredIdentity,
+    build_qr_pairing_uri, compute_pin_proof, generate_pairing_pin, parse_qr_pairing_uri,
+    verify_peer_signature, CryptoError, DeviceIdentity, EphemeralKeyPair, ParsedPairingUri,
+    SessionCipher, StoredIdentity,
 };
 pub use frame::{
     AudioFrameHeader, CodecId, FrameError, AEAD_TAG_LEN, FLAG_SILENT_HEARTBEAT, FLAG_UPLINK_MIC,
-    FLAG_VAD_ACTIVE, FRAME_HEADER_LEN, FRAME_MAGIC, PROTOCOL_VERSION,
+    FLAG_VAD_ACTIVE, FRAME_HEADER_LEN, FRAME_MAGIC, MAX_ROOM_MEMBERS, PROTOCOL_VERSION,
 };
 
 #[cfg(test)]

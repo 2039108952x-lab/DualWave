@@ -30,8 +30,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /**
- * Process-wide singleton coordinator connecting Rust `libdualwave_ffi.so`, C++ Oboe Hub player,
- * MediaProjection / Shizuku Source capturers, HeadphoneWatcher, and Compose UI / Tile / Service.
+ * Process-wide singleton coordinator connecting Rust `libdualwave_ffi.so` (v2 multi-device Star),
+ * C++ Oboe Hub player, MediaProjection / Shizuku Source capturers, HeadphoneWatcher, and Compose UI.
  */
 class DualWaveRepository private constructor(context: Context) {
     private val appContext = context.applicationContext
@@ -76,7 +76,8 @@ class DualWaveRepository private constructor(context: Context) {
     private val _preferences = MutableStateFlow(prefsStore.load())
     val preferences: StateFlow<MobilePreferences> = _preferences.asStateFlow()
 
-    private val _batteryWhitelisted = MutableStateFlow(KeepAliveHelper.isIgnoringBatteryOptimizations(appContext))
+    private val _batteryWhitelisted =
+        MutableStateFlow(KeepAliveHelper.isIgnoringBatteryOptimizations(appContext))
     val batteryWhitelisted: StateFlow<Boolean> = _batteryWhitelisted.asStateFlow()
 
     private val _syncNotice = MutableStateFlow<String?>(null)
@@ -87,7 +88,9 @@ class DualWaveRepository private constructor(context: Context) {
 
     @Volatile private var lastTelemetryStateRev: Long = -1L
     @Volatile private var lastRemoteSyncRev: Long = -1L
-    @Volatile private var lastPeerConnected: Boolean? = null
+    @Volatile private var lastConnectedCount: Int = -1
+    @Volatile private var lastHubOffline: Boolean = false
+    @Volatile private var lastHubReconnectSec: Int = 0
     @Volatile private var headphoneInitialized: Boolean = false
 
     private val headphoneWatcher = HeadphoneWatcher(appContext) { hp ->
@@ -104,11 +107,20 @@ class DualWaveRepository private constructor(context: Context) {
                 }
             }.toString()
             dispatchSnapshotCommand(payload)
-            if (isRealTransition && _preferences.value.autoSwitchHubOnHeadphone) {
-                if (hp != null && !hadHeadphone && _snapshot.value.role != "hub") {
-                    setRole("hub")
-                } else if (hp == null && hadHeadphone && _snapshot.value.role == "hub") {
-                    setRole("source")
+
+            val snap = _snapshot.value
+            if (isRealTransition && _preferences.value.autoSwitchHubOnHeadphone && snap.connectedCount > 0) {
+                if (hp != null && !hadHeadphone && snap.hubDeviceId != snap.localDeviceId) {
+                    // Headphone plugged in on this device -> pull room Hub over seamlessly!
+                    setHubDevice(snap.localDeviceId)
+                } else if (hp == null && hadHeadphone && snap.hubDeviceId == snap.localDeviceId) {
+                    // Headphone unplugged -> hand off to the other device in a 2-device room.
+                    val other = snap.roomMembers.firstOrNull {
+                        it.deviceId != snap.localDeviceId && it.online
+                    }
+                    if (other != null && snap.roomMembers.size == 2) {
+                        setHubDevice(other.deviceId)
+                    }
                 }
             }
         }
@@ -118,6 +130,13 @@ class DualWaveRepository private constructor(context: Context) {
         val deviceName = "${Build.BRAND.uppercase()} ${Build.MODEL}"
         val dataDir = appContext.filesDir.absolutePath
         nativePtr = NativeBridge.nativeCreate(deviceName, dataDir)
+        val isTablet = appContext.resources.configuration.smallestScreenWidthDp >= 600
+        if (nativePtr != 0L && isTablet) {
+            NativeBridge.nativeCommandJson(
+                nativePtr,
+                """{"cmd":"set_platform","platform":"android_tablet"}""",
+            )
+        }
         headphoneWatcher.start()
         _shizukuStatus.value = shizukuCtrl.currentStatus()
         refreshSnapshot()
@@ -134,7 +153,7 @@ class DualWaveRepository private constructor(context: Context) {
         return try {
             val snap = json.decodeFromString<MobileSnapshotDto>(resp)
             _snapshot.value = snap
-            if (snap.role == "hub" && _preferences.value.enableSystemEq) {
+            if (snap.role == "hub" && snap.connectedCount > 0 && _preferences.value.enableSystemEq) {
                 systemEq.apply(snap.dsp)
             } else if (!_preferences.value.enableSystemEq) {
                 systemEq.release()
@@ -161,8 +180,9 @@ class DualWaveRepository private constructor(context: Context) {
         _preferences.value = next
         prefsStore.save(next)
         if (prev.enableSystemEq != next.enableSystemEq) {
-            if (next.enableSystemEq && _snapshot.value.role == "hub") {
-                systemEq.apply(_snapshot.value.dsp)
+            val snap = _snapshot.value
+            if (next.enableSystemEq && snap.role == "hub" && snap.connectedCount > 0) {
+                systemEq.apply(snap.dsp)
             } else if (!next.enableSystemEq) {
                 systemEq.release()
             }
@@ -179,7 +199,7 @@ class DualWaveRepository private constructor(context: Context) {
     }
 
     private fun applyRoleAudioSideEffects(snap: MobileSnapshotDto) {
-        if (snap.role == "hub") {
+        if (snap.connectedCount > 0 && snap.role == "hub") {
             stopSourceCapture()
             if (nativePtr != 0L) NativeBridge.nativeStartHubOutput(nativePtr)
             if (_preferences.value.enableSystemEq) {
@@ -188,6 +208,9 @@ class DualWaveRepository private constructor(context: Context) {
         } else {
             if (nativePtr != 0L) NativeBridge.nativeStopHubOutput(nativePtr)
             systemEq.release()
+            if (snap.connectedCount == 0) {
+                stopSourceCapture()
+            }
         }
     }
 
@@ -208,27 +231,30 @@ class DualWaveRepository private constructor(context: Context) {
         }
         _telemetry.value = tele
 
-        val nowConnected = tele.connectedPeerName != null
         val revChanged = lastTelemetryStateRev != -1L && tele.stateRev != lastTelemetryStateRev
         val remoteChanged =
             (lastRemoteSyncRev != -1L && tele.remoteSyncRev != lastRemoteSyncRev) ||
                 (lastRemoteSyncRev == -1L && tele.remoteSyncRev > 0L)
-        val connChanged = lastPeerConnected != null && nowConnected != lastPeerConnected
+        val connChanged = lastConnectedCount != -1 && tele.connectedCount != lastConnectedCount
+        val offlineChanged =
+            tele.hubOffline != lastHubOffline ||
+                (tele.hubOffline && tele.hubReconnectSec != lastHubReconnectSec)
 
         lastTelemetryStateRev = tele.stateRev
         lastRemoteSyncRev = tele.remoteSyncRev
-        lastPeerConnected = nowConnected
+        lastConnectedCount = tele.connectedCount
+        lastHubOffline = tele.hubOffline
+        lastHubReconnectSec = tele.hubReconnectSec
 
-        if (revChanged || remoteChanged || connChanged) {
+        if (revChanged || remoteChanged || connChanged || offlineChanged) {
             val prevRole = _snapshot.value.role
+            val prevCount = _snapshot.value.connectedCount
             val fresh = dispatchSnapshotCommand("""{"cmd":"get_snapshot"}""")
-            // Reconcile Oboe Hub output & source capture automatically whenever PC changes role
-            // (never calls setRole back to Rust, preventing ping-pong loops).
-            if (fresh != null && fresh.role != prevRole) {
+            if (fresh != null && (fresh.role != prevRole || (fresh.connectedCount > 0) != (prevCount > 0))) {
                 applyRoleAudioSideEffects(fresh)
             }
             if (remoteChanged) {
-                _syncFlashEvent.value = tele.remoteSyncRev to (tele.lastSyncKind ?: "initial")
+                _syncFlashEvent.value = tele.remoteSyncRev to (tele.lastSyncKind ?: "room_sync")
                 val note = tele.lastSyncNote
                 if (!note.isNullOrBlank()) {
                     _syncNotice.value = note
@@ -241,6 +267,16 @@ class DualWaveRepository private constructor(context: Context) {
         dispatchSnapshotCommand("""{"cmd":"set_power","power":$power}""")
     }
 
+    fun setHubDevice(deviceId: Long) {
+        val snap = dispatchSnapshotCommand("""{"cmd":"set_hub_device","device_id":$deviceId}""") ?: return
+        applyRoleAudioSideEffects(snap)
+    }
+
+    fun takeoverAsHub() {
+        val snap = dispatchSnapshotCommand("""{"cmd":"takeover_as_hub"}""") ?: return
+        applyRoleAudioSideEffects(snap)
+    }
+
     fun setRole(role: String) {
         val snap = dispatchSnapshotCommand("""{"cmd":"set_role","role":"$role"}""") ?: return
         applyRoleAudioSideEffects(snap)
@@ -251,7 +287,8 @@ class DualWaveRepository private constructor(context: Context) {
     }
 
     fun toggleMode() {
-        val next = if (_snapshot.value.arbiter.mode == "exclusive") "simultaneous_mix" else "exclusive"
+        val next =
+            if (_snapshot.value.arbiter.mode == "exclusive") "simultaneous_mix" else "exclusive"
         setMode(next)
     }
 
@@ -291,6 +328,16 @@ class DualWaveRepository private constructor(context: Context) {
         dispatchSnapshotCommand(payload)
     }
 
+    fun setMemberVolume(deviceId: Long, gain: Float, muted: Boolean) {
+        val payload = buildJsonObject {
+            put("cmd", "set_member_volume")
+            put("device_id", deviceId)
+            put("gain", gain)
+            put("muted", muted)
+        }.toString()
+        dispatchSnapshotCommand(payload)
+    }
+
     fun setChannelVolume(isLocal: Boolean, gain: Float, muted: Boolean) {
         val payload = buildJsonObject {
             put("cmd", "set_channel_volume")
@@ -301,8 +348,25 @@ class DualWaveRepository private constructor(context: Context) {
         dispatchSnapshotCommand(payload)
     }
 
+    fun forceActiveMember(deviceId: Long) {
+        dispatchSnapshotCommand("""{"cmd":"force_active_member","device_id":$deviceId}""")
+    }
+
+    fun renameDevice(deviceId: Long, name: String) {
+        val payload = buildJsonObject {
+            put("cmd", "rename_device")
+            put("device_id", deviceId)
+            put("name", name)
+        }.toString()
+        dispatchSnapshotCommand(payload)
+    }
+
     fun setLatencyTier(tier: String) {
         dispatchSnapshotCommand("""{"cmd":"set_latency_tier","tier":"$tier"}""")
+    }
+
+    fun rotatePin() {
+        dispatchSnapshotCommand("""{"cmd":"rotate_pin"}""")
     }
 
     fun clearError() {
@@ -330,7 +394,20 @@ class DualWaveRepository private constructor(context: Context) {
         if (snap != null) {
             Result.success(snap)
         } else {
-            Result.failure(IllegalStateException(_lastError.value ?: "配对握手失败，请确认与电脑同连一个局域网"))
+            Result.failure(IllegalStateException(_lastError.value ?: "配对握手失败，请确认与目标设备同连一个局域网"))
+        }
+    }
+
+    suspend fun pairUriAsync(uri: String): Result<MobileSnapshotDto> = withContext(Dispatchers.IO) {
+        val payload = buildJsonObject {
+            put("cmd", "pair_uri")
+            put("uri", uri)
+        }.toString()
+        val snap = dispatchSnapshotCommand(payload)
+        if (snap != null) {
+            Result.success(snap)
+        } else {
+            Result.failure(IllegalStateException(_lastError.value ?: "配对链接无效或握手超时"))
         }
     }
 
@@ -351,7 +428,9 @@ class DualWaveRepository private constructor(context: Context) {
         if (snap != null) {
             Result.success(snap)
         } else {
-            Result.failure(IllegalStateException(_lastError.value ?: "USB 隧道未就绪，请先在电脑端点击「启用 USB 隧道」"))
+            Result.failure(
+                IllegalStateException(_lastError.value ?: "USB 隧道未就绪，请先在电脑端点击「启用 USB 隧道」")
+            )
         }
     }
 
@@ -370,12 +449,18 @@ class DualWaveRepository private constructor(context: Context) {
         if (snap != null) {
             Result.success(snap)
         } else {
-            Result.failure(IllegalStateException(_lastError.value ?: "快速重连失败，请扫码重新配对"))
+            Result.failure(IllegalStateException(_lastError.value ?: "快速重连失败，请扫码或输入 6 位配对码"))
         }
     }
 
+    fun disconnectMember(deviceId: Long) {
+        val snap = dispatchSnapshotCommand("""{"cmd":"disconnect_member","device_id":$deviceId}""")
+        if (snap != null) applyRoleAudioSideEffects(snap)
+    }
+
     fun disconnect() {
-        dispatchSnapshotCommand("""{"cmd":"disconnect"}""")
+        val snap = dispatchSnapshotCommand("""{"cmd":"disconnect"}""")
+        if (snap != null) applyRoleAudioSideEffects(snap)
     }
 
     fun startMediaProjectionCapture(projection: MediaProjection): Boolean {

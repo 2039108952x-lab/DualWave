@@ -47,6 +47,21 @@ data class DspSettingsDto(
 )
 
 @Serializable
+data class RoomMemberDto(
+    @SerialName("device_id") val deviceId: Long,
+    @SerialName("device_name") val deviceName: String,
+    val platform: String = "android",
+    val role: String = "source",
+    val transport: String = "lan_wifi",
+    @SerialName("lan_ip") val lanIp: String = "",
+    @SerialName("ctrl_port") val ctrlPort: Int = 47881,
+    @SerialName("pubkey_hex") val pubkeyHex: String = "",
+    val volume: Float = 1.0f,
+    val muted: Boolean = false,
+    val online: Boolean = true,
+)
+
+@Serializable
 data class DiscoveredPeerDto(
     @SerialName("device_id") val deviceId: Long,
     @SerialName("device_name") val deviceName: String,
@@ -61,11 +76,12 @@ data class DiscoveredPeerDto(
 data class MobileSnapshotDto(
     @SerialName("local_device_id") val localDeviceId: Long = 0,
     @SerialName("local_device_name") val localDeviceName: String = "Android",
+    @SerialName("local_platform") val localPlatform: String = "android",
     @SerialName("local_lan_ip") val localLanIp: String = "0.0.0.0",
     @SerialName("ctrl_port") val ctrlPort: Int = 47881,
     @SerialName("pairing_pin") val pairingPin: String = "000000",
     @SerialName("qr_uri") val qrUri: String = "",
-    val role: String = "source",
+    val role: String = "hub",
     @SerialName("latency_tier") val latencyTier: String = "balanced",
     val dsp: DspSettingsDto = DspSettingsDto(),
     val arbiter: ArbiterConfigDto = ArbiterConfigDto(),
@@ -75,6 +91,12 @@ data class MobileSnapshotDto(
     @SerialName("connected_peer_id") val connectedPeerId: Long? = null,
     @SerialName("connected_peer_name") val connectedPeerName: String? = null,
     @SerialName("transport_kind") val transportKind: String? = null,
+    @SerialName("hub_device_id") val hubDeviceId: Long = 0,
+    @SerialName("room_members") val roomMembers: List<RoomMemberDto> = emptyList(),
+    @SerialName("connected_count") val connectedCount: Int = 0,
+    @SerialName("max_room_members") val maxRoomMembers: Int = 6,
+    @SerialName("hub_offline") val hubOffline: Boolean = false,
+    @SerialName("hub_reconnect_sec") val hubReconnectSec: Int = 0,
     @SerialName("discovered_peers") val discoveredPeers: List<DiscoveredPeerDto> = emptyList(),
     @SerialName("local_rms_db") val localRmsDb: Float = -100f,
     @SerialName("remote_rms_db") val remoteRmsDb: Float = -100f,
@@ -90,11 +112,16 @@ data class MobileSnapshotDto(
 data class MobileTelemetryDto(
     @SerialName("local_rms_db") val localRmsDb: Float = -100f,
     @SerialName("remote_rms_db") val remoteRmsDb: Float = -100f,
+    @SerialName("member_rms_db") val memberRmsDb: Map<String, Float> = emptyMap(),
     @SerialName("active_exclusive_device") val activeExclusiveDevice: Long? = null,
     val spectrum: List<Float> = List(10) { 0f },
     @SerialName("connected_peer_name") val connectedPeerName: String? = null,
     @SerialName("transport_kind") val transportKind: String? = null,
-    val role: String = "source",
+    @SerialName("hub_device_id") val hubDeviceId: Long = 0,
+    @SerialName("connected_count") val connectedCount: Int = 0,
+    @SerialName("hub_offline") val hubOffline: Boolean = false,
+    @SerialName("hub_reconnect_sec") val hubReconnectSec: Int = 0,
+    val role: String = "hub",
     val mode: String = "exclusive",
     @SerialName("latency_tier") val latencyTier: String = "balanced",
     @SerialName("state_rev") val stateRev: Long = 0L,
@@ -109,9 +136,12 @@ data class ParsedPairingUri(
     val pin: String,
     val pubkeyHex: String,
     val deviceName: String,
+    val protocolVersion: Int = 2,
 )
 
 object PairingUriParser {
+    const val PROTOCOL_VERSION = 2
+
     fun parse(uri: String): ParsedPairingUri? {
         if (!uri.startsWith("dualwave://pair?")) return null
         val query = uri.substringAfter("?", "")
@@ -123,7 +153,8 @@ object PairingUriParser {
         val port = params["port"]?.toIntOrNull() ?: return null
         val pin = params["pin"]?.takeIf { it.length == 6 } ?: return null
         val pk = params["pk"]?.takeIf { it.length >= 64 } ?: return null
-        val name = (params["name"] ?: "DualWave-PC").replace("%20", " ")
-        return ParsedPairingUri(ip, port, pin, pk, name)
+        val name = (params["name"] ?: "DualWave Device").replace("%20", " ")
+        val ver = params["v"]?.toIntOrNull() ?: 1
+        return ParsedPairingUri(ip, port, pin, pk, name, ver)
     }
 }

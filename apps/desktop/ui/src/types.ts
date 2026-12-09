@@ -1,3 +1,12 @@
+export type DevicePlatform =
+  | "windows"
+  | "android"
+  | "android_tablet"
+  | "harmony_os"
+  | "mac_os"
+  | "linux"
+  | "ios";
+
 export type DeviceRole = "hub" | "source";
 export type DualMode = "exclusive" | "simultaneous_mix";
 export type LatencyTier = "esports_low_latency" | "balanced" | "hi_fi";
@@ -89,8 +98,25 @@ export interface WinAudioStatus {
 export interface PeerLinkSummary {
   peer_device_id: number;
   peer_name: string;
+  platform: DevicePlatform;
   transport: TransportKind;
   ctrl_addr: string;
+  lan_ip: string;
+  peer_ctrl_port: number;
+}
+
+export interface RoomMemberState {
+  device_id: number;
+  device_name: string;
+  platform: DevicePlatform;
+  role: DeviceRole;
+  transport: TransportKind;
+  lan_ip: string;
+  ctrl_port: number;
+  pubkey_hex: string;
+  volume: number;
+  muted: boolean;
+  online: boolean;
 }
 
 export interface DiscoveredPeerSummary {
@@ -112,6 +138,7 @@ export interface UsbDeviceSummary {
 export interface AppSnapshot {
   local_device_id: number;
   local_device_name: string;
+  local_platform: DevicePlatform;
   local_lan_ip: string;
   ctrl_port: number;
   pairing_pin: string;
@@ -124,6 +151,13 @@ export interface AppSnapshot {
   presets: string[];
   headphone_bindings: Record<string, string>;
   active_peer: PeerLinkSummary | null;
+  active_peers: PeerLinkSummary[];
+  hub_device_id: number;
+  room_members: RoomMemberState[];
+  connected_count: number;
+  max_room_members: number;
+  hub_offline: boolean;
+  hub_reconnect_sec: number;
   discovered_peers: DiscoveredPeerSummary[];
   usb_devices: UsbDeviceSummary[];
   pc_volume: number;
@@ -139,9 +173,14 @@ export interface AppSnapshot {
 export interface TelemetryTick {
   local_rms_db: number;
   remote_rms_db: number;
+  member_rms_db: Record<string, number>;
   active_exclusive_device: number | null;
   spectrum: number[];
   active_peer: PeerLinkSummary | null;
+  hub_device_id: number;
+  connected_count: number;
+  hub_offline: boolean;
+  hub_reconnect_sec: number;
   fxsound_conflict: boolean;
   track: WinEngineTrack;
   virtual_locked: boolean;

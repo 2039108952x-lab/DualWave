@@ -144,7 +144,7 @@ input:focus-visible {
 }
 
 .brand-sub {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;
@@ -178,6 +178,15 @@ input:focus-visible {
 .pill.usb {
   border-color: color-mix(in srgb, var(--accent-live) 55%, var(--border));
   color: var(--accent-live);
+}
+
+.pill.warn {
+  border-color: color-mix(in srgb, var(--accent-warn) 55%, var(--border));
+  color: var(--accent-warn);
+}
+
+.dot.warn {
+  background: var(--accent-warn);
 }
 
 .dot {
@@ -268,7 +277,6 @@ input:focus-visible {
 
 .card.sync-flash {
   border-color: var(--accent-live);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-live) 24%, transparent);
 }
 
 .card-title-group {
@@ -1103,11 +1111,11 @@ dialog.dw-dialog.multipoint-dialog {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 9px;
+  padding: 6px 10px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--bg-2);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.4;
 }
 
@@ -1142,6 +1150,382 @@ dialog.dw-dialog.multipoint-dialog {
   border-color: color-mix(in srgb, var(--accent-link) 52%, var(--border));
   background: color-mix(in srgb, var(--accent-link) 14%, var(--bg-2));
   color: var(--accent-link);
+}
+
+/* ===== v2.0.0 Progressive-Disclosure Standby & Multi-Device Room Deck ===== */
+.btn-inline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.inline-ico {
+  vertical-align: -2px;
+  margin-right: 5px;
+  flex-shrink: 0;
+}
+
+.truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reveal-anim {
+  animation: panelReveal 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes panelReveal {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.standby-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.connect-empty {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 16px;
+  align-items: center;
+  padding: 14px 16px;
+}
+
+.connect-copy h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.connect-copy p {
+  margin: 5px 0 12px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+  max-width: 48ch;
+}
+
+.connect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.nearby-box {
+  border-left: 1px solid var(--border);
+  padding-left: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nearby-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.nearby-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.nearby-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
+}
+
+.nearby-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.nearby-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  min-width: 0;
+}
+
+.nearby-meta {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.local-output-card {
+  gap: 8px;
+}
+
+/* Dynamic Hub Selector */
+.hub-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hub-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.hub-bar {
+  display: grid;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+}
+
+.hub-bar.two {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.hub-bar.multi {
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+}
+
+.hub-opt {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.hub-opt:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
+.hub-opt.selected {
+  background: var(--bg-1);
+  border-color: color-mix(in srgb, var(--accent-link) 58%, var(--border));
+  color: var(--accent-link);
+}
+
+.hub-opt.offline {
+  opacity: 0.45;
+  text-decoration: line-through;
+  cursor: not-allowed;
+}
+
+.hub-opt-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rule-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+}
+
+/* Flat Hairline Channel Rows (no nested card-in-card!) */
+.channel-rows {
+  display: flex;
+  flex-direction: column;
+  max-height: 230px;
+  overflow-y: auto;
+}
+
+.ch-row {
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ch-row:first-child {
+  padding-top: 2px;
+}
+
+.ch-row:last-child {
+  border-bottom: none;
+  padding-bottom: 2px;
+}
+
+.ch-row.active-row .ch-name {
+  color: var(--accent-live);
+}
+
+.ch-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.ch-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  min-width: 0;
+}
+
+.ch-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag-sm {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.tag-sm.hub {
+  color: var(--accent-link);
+  border-color: color-mix(in srgb, var(--accent-link) 48%, var(--border));
+}
+
+.tag-sm.live {
+  color: var(--accent-live);
+  border-color: color-mix(in srgb, var(--accent-live) 48%, var(--border));
+  background: color-mix(in srgb, var(--accent-live) 11%, var(--bg-1));
+}
+
+.ch-ctl {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.icon-xs-btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2.5px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  transition: border-color 120ms ease, color 120ms ease;
+}
+
+.icon-xs-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.icon-xs-btn.on {
+  border-color: color-mix(in srgb, var(--accent-live) 52%, var(--border));
+  background: color-mix(in srgb, var(--accent-live) 12%, var(--bg-1));
+  color: var(--accent-live);
+}
+
+.icon-xs-btn.muted {
+  border-color: color-mix(in srgb, var(--accent-dsp) 50%, var(--border));
+  background: color-mix(in srgb, var(--accent-dsp) 12%, var(--bg-1));
+  color: var(--accent-dsp);
+}
+
+.ch-slider {
+  display: grid;
+  grid-template-columns: 1fr 56px;
+  align-items: center;
+  gap: 8px;
+}
+
+.hub-offline-banner {
+  flex-wrap: wrap;
+}
+
+/* Pairing Dialog v2 Room Strip & Subblocks */
+.pair-room-strip {
+  padding: 9px 11px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--accent-live) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent-live) 9%, var(--bg-1));
+  font-size: 12.5px;
+}
+
+.pair-member-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pair-member-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-1);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.pair-subblock {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 820px) {
+  .connect-empty {
+    grid-template-columns: 1fr;
+  }
+  .nearby-box {
+    border-left: none;
+    border-top: 1px solid var(--border);
+    padding-left: 0;
+    padding-top: 10px;
+  }
 }
 
 @media (max-width: 820px) {

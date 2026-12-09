@@ -47,8 +47,8 @@ class MainActivity : ComponentActivity() {
     private var showQrScanner by mutableStateOf(false)
     private var hasCameraPermission by mutableStateOf(false)
     private var scanPhase by mutableStateOf(ScanPhase.SCANNING)
-    private var scanTitle by mutableStateOf("对准电脑端 DualWave「配对 / USB」二维码")
-    private var scanSubtitle by mutableStateOf("识别后自动完成 X25519 加密握手，并同步无损音频通道")
+    private var scanTitle by mutableStateOf("对准任意设备的 DualWave 配对二维码")
+    private var scanSubtitle by mutableStateOf("支持扫描电脑、手机或平板配对码，识别后自动加入音频房间")
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -214,8 +214,8 @@ class MainActivity : ComponentActivity() {
     private fun openQrScanner() {
         hasCameraPermission = checkCameraPermission()
         scanPhase = ScanPhase.SCANNING
-        scanTitle = "对准电脑端 DualWave「配对 / USB」二维码"
-        scanSubtitle = "识别后自动完成 X25519 加密握手，并同步无损音频通道"
+        scanTitle = "对准任意设备的 DualWave 配对二维码"
+        scanSubtitle = "支持扫描电脑、手机或平板配对码，识别后自动加入音频房间"
         showQrScanner = true
         if (!hasCameraPermission) {
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
@@ -245,7 +245,7 @@ class MainActivity : ComponentActivity() {
             delay(2000)
             if (showQrScanner && scanPhase == ScanPhase.ERROR) {
                 scanPhase = ScanPhase.SCANNING
-                scanTitle = "对准电脑端 DualWave「配对 / USB」二维码"
+                scanTitle = "对准任意设备的 DualWave 配对二维码"
                 scanSubtitle = "请重新对准二维码或从相册选图"
             }
         }
@@ -254,19 +254,26 @@ class MainActivity : ComponentActivity() {
     private fun handleScannedQrText(rawText: String) {
         val parsed = PairingUriParser.parse(rawText.trim())
         if (parsed == null) {
-            showScanError("非 DualWave 配对二维码", "请扫描电脑端「配对 / USB」弹窗里的二维码")
+            showScanError("非 DualWave 配对二维码", "请扫描另一台设备（电脑 / 手机 / 平板）显示的配对二维码")
+            return
+        }
+        if (parsed.protocolVersion != PairingUriParser.PROTOCOL_VERSION) {
+            showScanError(
+                "对端为旧版 DualWave（v${parsed.protocolVersion}）",
+                "请先将该设备升级至 DualWave v2.0.0 后再配对",
+            )
             return
         }
         scanPhase = ScanPhase.CONNECTING
         scanTitle = "✓ 识别到 ${parsed.deviceName} (${parsed.ip})"
-        scanSubtitle = "正在 X25519 加密握手并同步无损音频通道…"
+        scanSubtitle = "正在 X25519 加密握手并加入音频房间…"
 
         lifecycleScope.launch {
             val res = repo.pairLanAsync(parsed.ip, parsed.port, parsed.pubkeyHex, parsed.pin)
             if (res.isSuccess) {
                 scanPhase = ScanPhase.SUCCESS
                 scanTitle = "✓ 配对成功！已连接 ${parsed.deviceName}"
-                scanSubtitle = "5GHz 加密无损链路已就绪，正在返回中枢…"
+                scanSubtitle = "加密无损音频通道已就绪，正在返回中枢…"
                 delay(520)
                 showQrScanner = false
                 selectedTab = 0
@@ -275,7 +282,7 @@ class MainActivity : ComponentActivity() {
                 val errMsg = res.exceptionOrNull()?.message ?: "连接超时"
                 showScanError(
                     "连接 ${parsed.deviceName} 失败",
-                    "请确认手机与电脑同连一个 Wi-Fi 且电脑端已运行（$errMsg）",
+                    "请确认两台设备同连一个 Wi-Fi 且对方 DualWave 正在运行（$errMsg）",
                 )
             }
         }

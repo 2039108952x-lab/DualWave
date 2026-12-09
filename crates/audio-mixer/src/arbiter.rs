@@ -88,6 +88,7 @@ pub struct ArbiterOutput {
 }
 
 pub struct DualModeArbiter {
+    local_device_id: u32,
     config: ArbiterConfig,
     tracks: HashMap<u32, DeviceTrack>,
     active_exclusive: Option<u32>,
@@ -98,13 +99,25 @@ pub struct DualModeArbiter {
 
 impl DualModeArbiter {
     pub fn new(config: ArbiterConfig) -> Self {
+        Self::new_with_local(0, config)
+    }
+
+    pub fn new_with_local(local_device_id: u32, config: ArbiterConfig) -> Self {
         Self {
+            local_device_id,
             config,
             tracks: HashMap::new(),
             active_exclusive: None,
             duck_current: 1.0,
             duck_last_trigger_ms: None,
             last_tick_ms: None,
+        }
+    }
+
+    pub fn remove_track(&mut self, device_id: u32) {
+        self.tracks.remove(&device_id);
+        if self.active_exclusive == Some(device_id) {
+            self.active_exclusive = None;
         }
     }
 
@@ -266,14 +279,22 @@ impl DualModeArbiter {
                 }
             }
             DualMode::SimultaneousMix => {
-                // Smooth Auto-Ducking in SimultaneousMix mode
+                // Smooth Auto-Ducking in SimultaneousMix mode:
+                // - `trigger_device_id == None`: any active remote source ducks the local Hub audio.
+                // - `trigger_device_id == Some(id)`: that priority device ducks all other devices.
                 let duck_cfg = self.config.ducking;
                 let trigger_active = if duck_cfg.enabled {
                     if let Some(trig_id) = duck_cfg.trigger_device_id {
                         self.tracks
                             .get(&trig_id)
-                            .map(|t| matches!(t.phase, ActivityPhase::Active { .. }))
+                            .map(|t| !t.muted && matches!(t.phase, ActivityPhase::Active { .. }))
                             .unwrap_or(false)
+                    } else if self.local_device_id != 0 {
+                        self.tracks.iter().any(|(&id, t)| {
+                            id != self.local_device_id
+                                && !t.muted
+                                && matches!(t.phase, ActivityPhase::Active { .. })
+                        })
                     } else {
                         false
                     }
@@ -311,6 +332,8 @@ impl DualModeArbiter {
                             if dev_id != trig_id {
                                 g *= self.duck_current;
                             }
+                        } else if self.local_device_id != 0 && dev_id == self.local_device_id {
+                            g *= self.duck_current;
                         }
                     }
                     target_gains.insert(dev_id, g);

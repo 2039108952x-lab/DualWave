@@ -128,6 +128,50 @@ mod tests {
     }
 
     #[test]
+    fn mode2_multi_device_any_remote_and_priority_ducking() {
+        const HUB: u32 = 1;
+        const DEV_B: u32 = 2;
+        const DEV_C: u32 = 3;
+
+        // Default `trigger_device_id: None`: any remote source ducks ONLY Hub local audio
+        let cfg = ArbiterConfig {
+            mode: DualMode::SimultaneousMix,
+            debounce_ms: 80,
+            ducking: DuckingConfig {
+                enabled: true,
+                trigger_device_id: None,
+                duck_gain: 0.30,
+                attack_ms: 40,
+                hold_ms: 150,
+                release_ms: 80,
+            },
+            ..Default::default()
+        };
+        let mut arb = DualModeArbiter::new_with_local(HUB, cfg);
+        arb.set_channel_volume(HUB, 1.0, false);
+        arb.set_channel_volume(DEV_B, 1.0, false);
+        arb.set_channel_volume(DEV_C, 0.9, false);
+
+        arb.tick(0, &[(HUB, -18.0), (DEV_B, -90.0), (DEV_C, -20.0)]);
+        arb.tick(100, &[(HUB, -18.0), (DEV_B, -90.0), (DEV_C, -20.0)]);
+        let out = arb.tick(180, &[(HUB, -18.0), (DEV_B, -90.0), (DEV_C, -20.0)]);
+        assert!((out.target_gains[&HUB] - 0.30).abs() < 1e-4, "Hub should duck when DEV_C speaks");
+        assert!((out.target_gains[&DEV_C] - 0.9).abs() < 1e-4);
+        assert!((out.target_gains[&DEV_B] - 1.0).abs() < 1e-4);
+
+        // Priority mode (`trigger_device_id: Some(DEV_B)`): DEV_B ducks BOTH Hub and DEV_C
+        let mut cfg2 = arb.config().clone();
+        cfg2.ducking.trigger_device_id = Some(DEV_B);
+        arb.set_config(cfg2);
+        arb.tick(200, &[(HUB, -18.0), (DEV_B, -16.0), (DEV_C, -20.0)]);
+        arb.tick(320, &[(HUB, -18.0), (DEV_B, -16.0), (DEV_C, -20.0)]);
+        let out2 = arb.tick(400, &[(HUB, -18.0), (DEV_B, -16.0), (DEV_C, -20.0)]);
+        assert!((out2.target_gains[&DEV_B] - 1.0).abs() < 1e-4);
+        assert!((out2.target_gains[&HUB] - 0.30).abs() < 1e-4);
+        assert!((out2.target_gains[&DEV_C] - 0.27).abs() < 1e-4);
+    }
+
+    #[test]
     fn ima_adpcm_and_jitter_plc_roundtrip() {
         let frames = 480; // 10ms @ 48kHz
         let mut sine = vec![0.0_f32; frames * 2];

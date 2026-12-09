@@ -1,16 +1,16 @@
 <div align="center">
   <img src="apps/desktop/src-tauri/icons/icon.png" alt="DualWave Logo" width="108" height="108" />
   <h1>DualWave</h1>
-  <p><strong>虚拟双模耳机音频中枢 · 1:1 FxSound 跨平台无损 DSP 引擎</strong></p>
-  <p>让任意普通单模耳机（有线 / 2.4G / 单点蓝牙）同时畅享电脑与手机/平板音频，支持「谁发声切谁」与「双设备同时发声」自由切换，内置全链路无损低延迟传输与离线扫码秒连。</p>
+  <p><strong>全平台多设备音频中枢 · 1:1 FxSound 跨平台无损 DSP 引擎</strong></p>
+  <p>打破「电脑 + 手机」限制——支持 <strong>手机 ↔ 手机、平板 ↔ 手机、电脑 ↔ 电脑、1 电脑 + 多移动端（最多 6 台同房）</strong> 自由互连，无感自动中枢移交、未连接清爽待机、全链路无损低延迟加密直连。</p>
 
   <p>
     <a href="README.md">English</a> &nbsp;|&nbsp; <strong>简体中文</strong>
   </p>
 
   <p>
-    <a href="https://github.com/2039108952x-lab/DualWave/releases/tag/v1.2.3">
-      <img src="https://img.shields.io/badge/Release-v1.2.3%20终版-e63462?style=for-the-badge" alt="Release v1.2.3" />
+    <a href="https://github.com/2039108952x-lab/DualWave/releases/tag/v2.0.0">
+      <img src="https://img.shields.io/badge/Release-v2.0.0%20全平台多设备-e63462?style=for-the-badge" alt="Release v2.0.0" />
     </a>
     <a href="https://github.com/2039108952x-lab/DualWave/releases">
       <img src="https://img.shields.io/github/downloads/2039108952x-lab/DualWave/total?style=for-the-badge&color=00b8e6" alt="Downloads" />
@@ -26,16 +26,18 @@
 
 ---
 
-## ⚡ 立即下载（开箱即用 · v1.2.3 终版）
+## ⚡ 立即下载（开箱即用 · v2.0.0 全平台多设备版）
 
-前往 [**GitHub Releases · v1.2.3**](https://github.com/2039108952x-lab/DualWave/releases/tag/v1.2.3) 直接下载已编译好的完整安装包，**零第三方软件依赖、无需任何手动设置**（`v1.2.1` 新增建连以电脑为准一键对齐 + 双端模式/耳机位置/无损档位/闪避/音量实时双向同步）：
+前往 [**GitHub Releases · v2.0.0**](https://github.com/2039108952x-lab/DualWave/releases/tag/v2.0.0) 直接下载已编译好的完整安装包，**零第三方软件依赖、无需任何手动设置**（`v2.0.0` 重磅升级：支持手机↔手机、电脑↔电脑、1 电脑+多手机/平板最多 6 台同房星型混音、无感自动切换中枢、扫非中枢自动引导跳转、15 秒中枢离线重连与一键接管，以及「连上再展开」渐进显露界面）：
 
 | 平台 | 直接下载文件 | 使用方式 | 系统要求 |
 | :--- | :--- | :--- | :--- |
-| **Windows 单文件版（推荐）** | [**DualWave-v1.2.3-Windows-x64.exe**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.2.3/DualWave-v1.2.3-Windows-x64.exe) | **免解压、下载直接双击运行**（零外置 DLL，内置微软签名 `WebView2Loader` 与 WHQL「DualWave 虚拟扬声器」，首次自动安装并锁定） | Windows 10 / 11 (64-bit) |
-| **Windows 压缩包版** | [**DualWave-v1.2.3-Windows-x64.zip**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.2.3/DualWave-v1.2.3-Windows-x64.zip) | 体积更小的便携压缩包（内含单文件 `dualwave-desktop.exe`、`LICENSE` 与 `使用说明.txt`） | Windows 10 / 11 (64-bit) |
-| **Android 手机 / 平板端** | [**DualWave-v1.2.3-Android.apk**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.2.3/DualWave-v1.2.3-Android.apk) | 传到手机或平板直接安装（内置 `arm64-v8a` + `armeabi-v7a` 双架构与 16KB 页对齐） | Android 10+ (API 29+) |
-| **校验文件** | [**SHA256SUMS.txt**](https://github.com/2039108952x-lab/DualWave/releases/download/v1.2.3/SHA256SUMS.txt) | 核对 EXE / ZIP / APK 完整性 | 全平台 |
+| **Windows 单文件版（推荐）** | [**DualWave-v2.0.0-Windows-x64.exe**](https://github.com/2039108952x-lab/DualWave/releases/download/v2.0.0/DualWave-v2.0.0-Windows-x64.exe) | **免解压、下载直接双击运行**（零外置 DLL，内置微软签名 `WebView2Loader` 与 WHQL「DualWave 虚拟扬声器」，首次自动安装并锁定） | Windows 10 / 11 (64-bit) |
+| **Windows 压缩包版** | [**DualWave-v2.0.0-Windows-x64.zip**](https://github.com/2039108952x-lab/DualWave/releases/download/v2.0.0/DualWave-v2.0.0-Windows-x64.zip) | 体积更小的便携压缩包（内含单文件 `dualwave-desktop.exe`、`LICENSE` 与 `使用说明.txt`） | Windows 10 / 11 (64-bit) |
+| **Android 手机 / 平板端** | [**DualWave-v2.0.0-Android.apk**](https://github.com/2039108952x-lab/DualWave/releases/download/v2.0.0/DualWave-v2.0.0-Android.apk) | 传到手机或平板直接安装（内置 `arm64-v8a` + `armeabi-v7a` 双架构与 16KB 页对齐；内置离线二维码生成与扫码） | Android 10+ (API 29+) |
+| **校验文件** | [**SHA256SUMS.txt**](https://github.com/2039108952x-lab/DualWave/releases/download/v2.0.0/SHA256SUMS.txt) | 核对 EXE / ZIP / APK 完整性 | 全平台 |
+
+> **升级提示（协议 v2）**：`v2.0.0` 采用全新星型多设备协议（`PROTOCOL_VERSION = 2`），请将参与互连的所有电脑、手机和平板同步升级至 `v2.0.0`。
 
 > **⚠️ 重要提醒**：如果你的耳机自带硬件双连接（蓝牙一拖二 / 2.4G+蓝牙同时连电脑和手机），请先**关闭耳机自带双连接并只连接一台设备**（连电脑或连手机均可），双设备切换与同时发声全部交由 DualWave 统一接管（首次打开软件也会有一次性提醒弹窗）。
 >
@@ -62,12 +64,12 @@
 
 ## 🚀 3 步快速上手
 
-1. **启动电脑端（零配置自动就绪）**：解压 `DualWave-v1.2.3-Windows-x64.zip` 并双击运行 `dualwave-desktop.exe`；首次打开自动弹出一次管理员授权，点「是」后 **1 秒内自动新增内置微软 WHQL 正式签名「DualWave 虚拟扬声器」并自动锁定**（免装 Steam / VB-Cable，免重启，退出自动恢复原扬声器），再点右上角 **「配对 / USB」** 展示二维码。
-2. **手机一扫秒连**：安装并打开手机/平板端 `DualWave`，点击顶部 **扫码图标** 对准电脑二维码（纯离线 CameraX + ZXing 识别，支持从相册选码、暗光补光灯，零 Google 服务依赖），自动完成 `X25519 + Ed25519` 加密握手并同步无损音频通道。
-3. **开启音频与双模切换**：
-   - **耳机插在电脑上（默认 · PC 做中枢）**：在手机端点击「开启音频发送」授权采集后，手机里的游戏、音乐、语音即可无损低延迟传至电脑耳机与电脑声音智能混音或自动抢占。
-   - **耳机插在手机上（手机做中枢）**：在任意一端点击切换为「耳机连手机（PC 发往安卓）」，电脑系统声音即可反向无损推流到手机耳机（同时自动静音电脑物理扬声器）。
-   - **有线低延迟隧道**：插上 USB 数据线并开启 USB 调试，在电脑端「配对 / USB」一键启用 **ADB 反向有线隧道**，彻底告别 Wi-Fi 抖动。
+1. **启动任意设备（未连清爽待机）**：Windows 下载单文件 `DualWave-v2.0.0-Windows-x64.exe` 直接双击运行（首次 1 秒自动新增并锁定内置 WHQL「DualWave 虚拟扬声器」）；未连接其他设备前仅展示清爽的连接引导与本地 DSP 调音室，零干扰。
+2. **对称互连（手机↔手机 / 电脑↔电脑 / 电脑+多移动端）**：在任意一台设备上点击 **「展示本机码」**（移动端同样内置离线二维码生成），另一台设备扫码、输入 6 位配对码或粘贴链接即可加密连入（支持最多 **6 台**设备同房，USB 有线与 5GHz Wi-Fi 可混连；扫描房间内任意非中枢设备也会自动无感跳转至当前中枢）。
+3. **连上即展开多设备控制 & 无感中枢切换**：
+   - 连入后自动展开多设备调度与动态 `N` 通道混音器，全房间参数由当前中枢权威同步、任意端调节实时生效。
+   - 点击 **「耳机所在设备」** 中的任意在线设备即可切换耳机中枢（2 台设备 `0ms` 原地无损切换；3–6 台设备 ~120ms 自动星型迁移，全程免重扫二维码）。
+   - 若中枢设备意外离线，其余成员自动进入 15 秒退避重连，并支持一键 **「改由本机接管中枢」** 继续收听。
 
 ---
 

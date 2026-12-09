@@ -7,9 +7,9 @@ pub mod usb_adb;
 
 pub use discovery::{detect_local_lan_ipv4, DiscoveredPeer, DiscoveryService, DISCOVERY_PORT};
 pub use session::{
-    AudioCallback, ConnectedCallback, ControlCallback, PeerLinkInfo, ReceivedAudioFrame,
-    TransportError, TransportNode, TrustedPeer, DEFAULT_AUDIO_UDP_PORT, DEFAULT_CTRL_PORT,
-    DEFAULT_USB_AUDIO_TCP_PORT,
+    AudioCallback, ConnectedCallback, ControlCallback, DisconnectedCallback, PeerLinkInfo,
+    ReceivedAudioFrame, TransportError, TransportNode, TrustedPeer, DEFAULT_AUDIO_UDP_PORT,
+    DEFAULT_CTRL_PORT, DEFAULT_USB_AUDIO_TCP_PORT,
 };
 pub use usb_adb::{UsbAdbManager, UsbDevice, UsbTunnelError};
 
@@ -245,5 +245,86 @@ mod tests {
         }
 
         drop(client);
+    }
+
+    #[test]
+    fn three_node_star_multi_peer_udp_and_pair_redirect() {
+        use protocol::RedirectTarget;
+
+        let hub_id = DeviceIdentity::generate("Hub-Node");
+        let src_a_id = DeviceIdentity::generate("Phone-A");
+        let src_b_id = DeviceIdentity::generate("Tablet-B");
+
+        let hub = TransportNode::start(hub_id.clone(), DevicePlatform::Windows, 0, 0, 0)
+            .expect("start hub");
+        let src_a = TransportNode::start(src_a_id.clone(), DevicePlatform::Android, 0, 0, 0)
+            .expect("start src_a");
+        let src_b = TransportNode::start(src_b_id.clone(), DevicePlatform::AndroidTablet, 0, 0, 0)
+            .expect("start src_b");
+
+        let rx_ids = Arc::new(Mutex::new(Vec::<u32>::new()));
+        {
+            let rx_c = Arc::clone(&rx_ids);
+            hub.set_on_audio(Arc::new(move |frame| {
+                rx_c.lock().unwrap().push(frame.header.device_id);
+            }));
+        }
+
+        let hub_addr: SocketAddr = format!("127.0.0.1:{}", hub.ctrl_port()).parse().unwrap();
+        let hub_pin = hub.pairing_pin();
+
+        // 1. Source A joins Hub directly
+        src_a
+            .connect_and_pair(
+                hub_addr,
+                &hub_id.public_key_hex(),
+                &hub_pin,
+                TransportKind::LanWifi,
+            )
+            .expect("src_a pair hub");
+
+        // Configure Source A as non-Hub redirector pointing to Hub
+        src_a.set_redirect_target(Some(RedirectTarget {
+            hub_device_id: hub_id.device_id,
+            hub_name: hub_id.device_name.clone(),
+            hub_ip: "127.0.0.1".into(),
+            hub_ctrl_port: hub.ctrl_port(),
+            hub_pubkey_hex: hub_id.public_key_hex(),
+            handoff_pin: hub_pin.clone(),
+        }));
+
+        // 2. Source B scans Source A (non-Hub!) -> must transparently PairRedirect to Hub!
+        let src_a_addr: SocketAddr = format!("127.0.0.1:{}", src_a.ctrl_port()).parse().unwrap();
+        let linked = src_b
+            .connect_and_pair(
+                src_a_addr,
+                &src_a_id.public_key_hex(),
+                &src_a.pairing_pin(),
+                TransportKind::LanWifi,
+            )
+            .expect("src_b should auto-redirect to hub");
+        assert_eq!(linked.peer_device_id, hub_id.device_id);
+        assert_eq!(hub.peer_count(), 2);
+
+        // 3. Both Source A and Source B stream encrypted UDP audio simultaneously to Hub!
+        let pcm = vec![0x22u8; 960];
+        src_a
+            .send_audio_frame(CodecId::Pcm16, FLAG_VAD_ACTIVE, 2, 48_000, -18.0, &pcm)
+            .expect("src_a audio");
+        src_b
+            .send_audio_frame(CodecId::Pcm16, FLAG_VAD_ACTIVE, 2, 48_000, -22.0, &pcm)
+            .expect("src_b audio");
+        std::thread::sleep(Duration::from_millis(120));
+
+        let got = rx_ids.lock().unwrap();
+        assert!(got.contains(&src_a_id.device_id), "hub missing src_a audio: {got:?}");
+        assert!(got.contains(&src_b_id.device_id), "hub missing src_b audio: {got:?}");
+        drop(got);
+
+        // 4. Disconnecting Source A leaves Source B connected cleanly
+        src_a.disconnect();
+        std::thread::sleep(Duration::from_millis(260));
+        assert_eq!(hub.peer_count(), 1);
+        assert!(hub.peer_info(src_b_id.device_id).is_some());
     }
 }

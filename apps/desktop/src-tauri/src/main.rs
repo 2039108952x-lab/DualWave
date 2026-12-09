@@ -58,6 +58,16 @@ fn set_role(st: State<'_, Arc<AppState>>, role: DeviceRole) -> AppSnapshot {
 }
 
 #[tauri::command]
+fn set_hub_device(st: State<'_, Arc<AppState>>, device_id: u32) -> AppSnapshot {
+    st.set_hub_device(device_id)
+}
+
+#[tauri::command]
+fn takeover_as_hub(st: State<'_, Arc<AppState>>) -> AppSnapshot {
+    st.takeover_as_hub()
+}
+
+#[tauri::command]
 fn set_mode(st: State<'_, Arc<AppState>>, mode: DualMode) -> AppSnapshot {
     st.set_mode(mode)
 }
@@ -75,6 +85,40 @@ fn set_channel_volume(
     muted: bool,
 ) -> AppSnapshot {
     st.set_channel_volume(is_local, gain, muted)
+}
+
+#[tauri::command]
+fn set_member_volume(
+    st: State<'_, Arc<AppState>>,
+    device_id: u32,
+    gain: f32,
+    muted: bool,
+) -> AppSnapshot {
+    st.set_member_volume(device_id, gain, muted)
+}
+
+#[tauri::command]
+fn set_member_volume_live(
+    st: State<'_, Arc<AppState>>,
+    device_id: u32,
+    gain: f32,
+    muted: bool,
+) {
+    st.set_member_volume_live(device_id, gain, muted);
+}
+
+#[tauri::command]
+fn force_active_member(st: State<'_, Arc<AppState>>, device_id: u32) -> AppSnapshot {
+    st.force_active_member(device_id)
+}
+
+#[tauri::command]
+fn rename_device(
+    st: State<'_, Arc<AppState>>,
+    device_id: u32,
+    name: String,
+) -> Result<AppSnapshot, String> {
+    st.rename_device(device_id, &name)
 }
 
 #[tauri::command]
@@ -197,6 +241,11 @@ fn pair_with_peer(
 }
 
 #[tauri::command]
+fn pair_with_uri(st: State<'_, Arc<AppState>>, uri: String) -> Result<AppSnapshot, String> {
+    st.pair_with_uri(&uri)
+}
+
+#[tauri::command]
 fn connect_usb_tunnel(st: State<'_, Arc<AppState>>, serial: String) -> Result<AppSnapshot, String> {
     st.connect_usb_tunnel(&serial)
 }
@@ -204,6 +253,16 @@ fn connect_usb_tunnel(st: State<'_, Arc<AppState>>, serial: String) -> Result<Ap
 #[tauri::command]
 fn disconnect_peer(st: State<'_, Arc<AppState>>) -> AppSnapshot {
     st.disconnect_peer()
+}
+
+#[tauri::command]
+fn disconnect_member(st: State<'_, Arc<AppState>>, device_id: u32) -> AppSnapshot {
+    st.disconnect_member(device_id)
+}
+
+#[tauri::command]
+fn disconnect_all(st: State<'_, Arc<AppState>>) -> AppSnapshot {
+    st.disconnect_all()
 }
 
 #[tauri::command]
@@ -324,7 +383,7 @@ fn main() {
             // System Tray menu
             let item_show = MenuItemBuilder::with_id("show", "显示 DualWave 面板").build(app)?;
             let item_m1 = MenuItemBuilder::with_id("mode_excl", "模式一：谁发声切谁（独占）").build(app)?;
-            let item_m2 = MenuItemBuilder::with_id("mode_mix", "模式二：双设备同时发声").build(app)?;
+            let item_m2 = MenuItemBuilder::with_id("mode_mix", "模式二：多设备同时发声").build(app)?;
             let item_dsp = MenuItemBuilder::with_id("toggle_dsp", "开关 FxSound 音效").build(app)?;
             let item_quit = MenuItemBuilder::with_id("quit", "退出（恢复默认耳机）").build(app)?;
 
@@ -460,12 +519,18 @@ fn main() {
             get_telemetry,
             set_power,
             set_role,
+            set_hub_device,
+            takeover_as_hub,
             set_mode,
             set_arbiter_config,
             set_arbiter_config_live,
             set_channel_volume,
             set_channel_volume_live,
+            set_member_volume,
+            set_member_volume_live,
             force_active_device,
+            force_active_member,
+            rename_device,
             set_dsp_settings,
             set_dsp_settings_live,
             select_preset,
@@ -480,8 +545,11 @@ fn main() {
             uninstall_virtual_speaker,
             set_latency_tier,
             pair_with_peer,
+            pair_with_uri,
             connect_usb_tunnel,
             disconnect_peer,
+            disconnect_member,
+            disconnect_all,
             rotate_pairing_pin,
             set_view_mode,
             update_preferences,

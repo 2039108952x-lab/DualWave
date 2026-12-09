@@ -13,14 +13,15 @@ class PairingUriParserTest {
     @Test
     fun parsesValidDualWaveQrUri() {
         val pk = "a".repeat(64)
-        val uri = "dualwave://pair?ip=192.168.10.105&port=47881&pin=482915&pk=$pk&name=XYZ%20PC"
+        val uri = "dualwave://pair?v=2&ip=192.168.10.105&port=47881&pin=482915&pk=$pk&name=Studio%20PC"
         val parsed = PairingUriParser.parse(uri)
         assertNotNull(parsed)
-        assertEquals("192.168.10.105", parsed!!.ip)
+        assertEquals(2, parsed!!.protocolVersion)
+        assertEquals("192.168.10.105", parsed.ip)
         assertEquals(47881, parsed.port)
         assertEquals("482915", parsed.pin)
         assertEquals(pk, parsed.pubkeyHex)
-        assertEquals("XYZ PC", parsed.deviceName)
+        assertEquals("Studio PC", parsed.deviceName)
     }
 
     @Test

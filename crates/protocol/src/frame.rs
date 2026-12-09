@@ -4,7 +4,8 @@
 use thiserror::Error;
 
 pub const FRAME_MAGIC: u16 = 0x4457; // "DW"
-pub const PROTOCOL_VERSION: u8 = 1;
+pub const PROTOCOL_VERSION: u8 = 2;
+pub const MAX_ROOM_MEMBERS: usize = 6;
 pub const FRAME_HEADER_LEN: usize = 30;
 pub const AEAD_TAG_LEN: usize = 16;
 
